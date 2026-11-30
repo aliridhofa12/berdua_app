@@ -46,6 +46,7 @@ import {
 } from '../../utils/date';
 
 type Segment = 'notes' | 'bucket' | 'calendar';
+type BucketFilter = 'all' | 'pending' | 'completed';
 
 const BUCKET_CATEGORIES: BucketCategory[] = [
   'Liburan',
@@ -57,6 +58,7 @@ const BUCKET_CATEGORIES: BucketCategory[] = [
 export function SharedScreen() {
   const { authUser, userProfile, couple, openPairingScreen } = useAuth();
   const [segment, setSegment] = useState<Segment>('notes');
+  const [bucketFilter, setBucketFilter] = useState<BucketFilter>('all');
 
   const [notes, setNotes] = useState<SharedNote[]>([]);
   const [bucketItems, setBucketItems] = useState<BucketItem[]>([]);
@@ -100,9 +102,68 @@ export function SharedScreen() {
     };
   }, [coupleId]);
 
-  const completedBucketCount = useMemo(
-    () => bucketItems.filter((item) => item.completed).length,
+  const pendingBucketItems = useMemo(
+    () => bucketItems.filter((item) => !item.completed),
     [bucketItems]
+  );
+
+  const completedBucketItems = useMemo(
+    () => bucketItems.filter((item) => item.completed),
+    [bucketItems]
+  );
+
+  const completedBucketCount = completedBucketItems.length;
+
+  const handleDeleteBucketItem = (item: BucketItem) => {
+    Alert.alert(
+      'Hapus Bucket List',
+      `Yakin ingin menghapus "${item.title}"?`,
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Hapus',
+          style: 'destructive',
+          onPress: () => deleteBucketItem(coupleId, item.id),
+        },
+      ]
+    );
+  };
+
+  const renderBucketItem = (item: BucketItem) => (
+    <Card key={item.id} style={styles.itemCard}>
+      <View style={styles.bucketRow}>
+        <TouchableOpacity
+          onPress={() => toggleBucketItem(coupleId, item.id, !item.completed)}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          style={styles.checkboxBtn}
+        >
+          <Ionicons
+            name={item.completed ? 'checkbox' : 'square-outline'}
+            size={24}
+            color={item.completed ? colors.success : colors.primary}
+          />
+        </TouchableOpacity>
+
+        <View style={styles.bucketTextWrap}>
+          <Text
+            style={[
+              styles.bucketTitle,
+              item.completed && styles.bucketCompleted,
+            ]}
+          >
+            {item.title}
+          </Text>
+          <Text style={styles.bucketCat}>{item.category}</Text>
+        </View>
+
+        <TouchableOpacity
+          onPress={() => handleDeleteBucketItem(item)}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Ionicons name="trash-outline" size={18} color={colors.textMuted} />
+        </TouchableOpacity>
+      </View>
+    </Card>
   );
 
   const sortedEvents = useMemo(() => {
@@ -346,49 +407,90 @@ export function SharedScreen() {
                 subtitle="Tambahkan impian yang ingin kalian wujudkan bersama, mulai dari kuliner hingga liburan!"
               />
             ) : (
-              bucketItems.map((item) => (
-                <Card key={item.id} style={styles.itemCard}>
-                  <View style={styles.bucketRow}>
-                    <TouchableOpacity
-                      style={styles.bucketCheckArea}
-                      onPress={() =>
-                        toggleBucketItem(coupleId, item.id, !item.completed)
-                      }
-                    >
-                      <Ionicons
-                        name={
-                          item.completed ? 'checkbox' : 'square-outline'
-                        }
-                        size={24}
-                        color={
-                          item.completed ? colors.success : colors.primary
-                        }
-                      />
-                      <View style={styles.bucketTextWrap}>
+              <>
+                <View style={styles.filterRow}>
+                  {(
+                    [
+                      {
+                        key: 'all',
+                        label: `Semua (${bucketItems.length})`,
+                      },
+                      {
+                        key: 'pending',
+                        label: `Belum (${pendingBucketItems.length})`,
+                      },
+                      {
+                        key: 'completed',
+                        label: `Tercapai (${completedBucketItems.length})`,
+                      },
+                    ] as { key: BucketFilter; label: string }[]
+                  ).map((f) => {
+                    const active = bucketFilter === f.key;
+                    return (
+                      <TouchableOpacity
+                        key={f.key}
+                        onPress={() => setBucketFilter(f.key)}
+                        style={[
+                          styles.filterChip,
+                          active && styles.filterChipActive,
+                        ]}
+                      >
                         <Text
                           style={[
-                            styles.bucketTitle,
-                            item.completed && styles.bucketCompleted,
+                            styles.filterChipText,
+                            active && styles.filterChipTextActive,
                           ]}
                         >
-                          {item.title}
+                          {f.label}
                         </Text>
-                        <Text style={styles.bucketCat}>{item.category}</Text>
-                      </View>
-                    </TouchableOpacity>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
 
-                    <TouchableOpacity
-                      onPress={() => deleteBucketItem(coupleId, item.id)}
-                    >
-                      <Ionicons
-                        name="trash-outline"
-                        size={18}
-                        color={colors.textMuted}
-                      />
-                    </TouchableOpacity>
-                  </View>
-                </Card>
-              ))
+                {bucketFilter === 'all' && (
+                  <>
+                    {pendingBucketItems.length > 0 && (
+                      <>
+                        <Text style={styles.groupHeader}>
+                          Belum Tercapai ({pendingBucketItems.length})
+                        </Text>
+                        {pendingBucketItems.map(renderBucketItem)}
+                      </>
+                    )}
+                    {completedBucketItems.length > 0 && (
+                      <>
+                        <Text style={styles.groupHeader}>
+                          Sudah Tercapai ({completedBucketItems.length})
+                        </Text>
+                        {completedBucketItems.map(renderBucketItem)}
+                      </>
+                    )}
+                  </>
+                )}
+
+                {bucketFilter === 'pending' &&
+                  (pendingBucketItems.length === 0 ? (
+                    <EmptyState
+                      icon="sparkles-outline"
+                      title="Semua bucket list sudah tercapai!"
+                      subtitle="Hebat! Tambahkan impian baru kalian berdua dengan tombol + Tambah."
+                    />
+                  ) : (
+                    pendingBucketItems.map(renderBucketItem)
+                  ))}
+
+                {bucketFilter === 'completed' &&
+                  (completedBucketItems.length === 0 ? (
+                    <EmptyState
+                      icon="hourglass-outline"
+                      title="Belum ada yang tercapai"
+                      subtitle="Centang kotak di samping item jika kalian sudah mewujudkannya."
+                    />
+                  ) : (
+                    completedBucketItems.map(renderBucketItem)
+                  ))}
+              </>
             )}
           </>
         )}
@@ -742,7 +844,42 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   progressCard: {
+    marginBottom: spacing.sm,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 8,
     marginBottom: spacing.md,
+  },
+  filterChip: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: radii.full,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+  },
+  filterChipActive: {
+    backgroundColor: colors.primaryLight,
+    borderColor: colors.primary,
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textSecondary,
+  },
+  filterChipTextActive: {
+    color: colors.primaryDark,
+  },
+  groupHeader: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginTop: 4,
+    marginBottom: spacing.xs,
   },
   progressLabel: {
     fontSize: 13,
@@ -764,13 +901,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-  },
-  bucketCheckArea: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    marginRight: spacing.sm,
     gap: 10,
+  },
+  checkboxBtn: {
+    padding: 2,
   },
   bucketTextWrap: {
     flex: 1,

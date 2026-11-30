@@ -18,6 +18,11 @@ import {
   getTodayDateKey,
 } from '../utils/date';
 import { formatDistance, formatSpeedKmh } from '../utils/geo';
+import {
+  TravelTrip,
+  formatDurationMinutes,
+  segmentLocationHistoryIntoTrips,
+} from '../utils/trips';
 import { EmptyState } from './EmptyState';
 import { PrimaryButton } from './PrimaryButton';
 
@@ -32,7 +37,8 @@ interface TravelHistoryModalProps {
   myName: string;
   partnerName: string;
   onClose: () => void;
-  onShowRoute: (points: LocationHistoryPoint[], label: string) => void;
+  onShowTripRoute: (trip: TravelTrip, ownerName: string) => void;
+  onFocusPoint: (lat: number, lon: number, label: string) => void;
 }
 
 export function TravelHistoryModal({
@@ -43,11 +49,13 @@ export function TravelHistoryModal({
   myName,
   partnerName,
   onClose,
-  onShowRoute,
+  onShowTripRoute,
+  onFocusPoint,
 }: TravelHistoryModalProps) {
   const [owner, setOwner] = useState<TargetOwner>('partner');
   const [range, setRange] = useState<RangeFilter>('today');
   const [points, setPoints] = useState<LocationHistoryPoint[]>([]);
+  const [expandedTripId, setExpandedTripId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -58,6 +66,7 @@ export function TravelHistoryModal({
     if (!visible || !coupleId || !activeUid) return;
     setLoading(true);
     setErrorMsg(null);
+    setExpandedTripId(null);
     try {
       const data = await fetchLocationHistory(coupleId, activeUid, 7);
       setPoints(data);
@@ -93,37 +102,26 @@ export function TravelHistoryModal({
     });
   }, [points, range]);
 
+  const trips = useMemo(
+    () => segmentLocationHistoryIntoTrips(filteredPoints),
+    [filteredPoints]
+  );
+
   const stats = useMemo(() => {
-    const totalMeters = filteredPoints.reduce(
-      (sum, item) => sum + (item.distanceMeters || 0),
+    const totalMeters = trips.reduce(
+      (sum, trip) => sum + trip.distanceMeters,
       0
     );
-    const maxSpeed = filteredPoints.reduce(
-      (max, item) => Math.max(max, item.speedKmh || 0),
+    const maxSpeed = trips.reduce(
+      (max, trip) => Math.max(max, trip.maxSpeedKmh),
       0
     );
     return {
-      count: filteredPoints.length,
+      tripCount: trips.length,
       totalDistance: formatDistance(totalMeters),
       maxSpeed: maxSpeed >= 2 ? `${Math.round(maxSpeed)} km/jam` : 'Diam',
     };
-  }, [filteredPoints]);
-
-  const handleShowRoute = () => {
-    if (filteredPoints.length < 2) return;
-    const rangeLabel =
-      range === 'today'
-        ? 'Hari Ini'
-        : range === 'yesterday'
-        ? 'Kemarin'
-        : '7 Hari';
-    // Urutkan kronologis (lama -> baru) untuk Polyline rute
-    const chronological = [...filteredPoints].sort(
-      (a, b) => a.recordedAt - b.recordedAt
-    );
-    onShowRoute(chronological, `${activeName} (${rangeLabel})`);
-    onClose();
-  };
+  }, [trips]);
 
   return (
     <Modal
@@ -136,10 +134,10 @@ export function TravelHistoryModal({
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={styles.headerRow}>
-            <View>
+            <View style={styles.headerTextWrap}>
               <Text style={styles.title}>Riwayat Perjalanan</Text>
               <Text style={styles.subtitle}>
-                Tercatat saat pindah ≥ 100 m • Hapus otomatis tiap 7 hari
+                Dipisah per perjalanan (jeda &gt; 15 mnt) • Hapus otomatis 7 hari
               </Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -196,7 +194,10 @@ export function TravelHistoryModal({
               return (
                 <TouchableOpacity
                   key={r.key}
-                  onPress={() => setRange(r.key)}
+                  onPress={() => {
+                    setRange(r.key);
+                    setExpandedTripId(null);
+                  }}
                   style={[styles.rangeChip, active && styles.rangeChipActive]}
                 >
                   <Text
@@ -215,12 +216,12 @@ export function TravelHistoryModal({
           {/* Ringkasan */}
           <View style={styles.statsRow}>
             <View style={styles.statBox}>
-              <Text style={styles.statVal}>{stats.count}</Text>
-              <Text style={styles.statLabel}>Titik</Text>
+              <Text style={styles.statVal}>{stats.tripCount}</Text>
+              <Text style={styles.statLabel}>Perjalanan</Text>
             </View>
             <View style={styles.statBox}>
               <Text style={styles.statVal}>{stats.totalDistance}</Text>
-              <Text style={styles.statLabel}>Perpindahan</Text>
+              <Text style={styles.statLabel}>Total Jarak</Text>
             </View>
             <View style={styles.statBox}>
               <Text style={styles.statVal}>{stats.maxSpeed}</Text>
@@ -241,11 +242,11 @@ export function TravelHistoryModal({
                 subtitle={errorMsg}
               />
             </View>
-          ) : filteredPoints.length === 0 ? (
+          ) : trips.length === 0 ? (
             <View style={styles.centerBox}>
               <EmptyState
                 icon="footsteps-outline"
-                title="Belum ada perpindahan tercatat"
+                title="Belum ada perjalanan tercatat"
                 subtitle="Titik riwayat akan tersimpan otomatis ketika perangkat berpindah ≥ 100 meter."
               />
             </View>
@@ -254,69 +255,127 @@ export function TravelHistoryModal({
               style={styles.listScroll}
               showsVerticalScrollIndicator={false}
             >
-              {filteredPoints.map((pt, idx) => {
-                const dateKey = getTodayDateKey(new Date(pt.recordedAt));
+              {trips.map((trip, idx) => {
+                const tripNumber = trips.length - idx;
+                const dateKey = getTodayDateKey(new Date(trip.startedAt));
+                const isExpanded = expandedTripId === trip.id;
+                const hasRoute = trip.points.length >= 2;
+                const singlePt = trip.points[0];
+
                 return (
-                  <View key={pt.id} style={styles.timelineRow}>
-                    <View style={styles.timelineCol}>
-                      <View
-                        style={[
-                          styles.dot,
-                          idx === 0 && styles.dotLatest,
-                        ]}
-                      />
-                      {idx < filteredPoints.length - 1 && (
-                        <View style={styles.line} />
+                  <View key={trip.id} style={styles.tripCard}>
+                    <View style={styles.tripHeader}>
+                      <View>
+                        <Text style={styles.tripTitle}>
+                          Perjalanan {tripNumber} •{' '}
+                          {formatClockTime(trip.startedAt)}
+                          {hasRoute ? ` – ${formatClockTime(trip.endedAt)}` : ''}
+                        </Text>
+                        <Text style={styles.tripDate}>
+                          {formatIndonesianDate(dateKey)} • {trip.points.length}{' '}
+                          titik
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        onPress={() =>
+                          setExpandedTripId(isExpanded ? null : trip.id)
+                        }
+                        style={styles.detailToggle}
+                      >
+                        <Text style={styles.detailToggleText}>
+                          {isExpanded ? 'Tutup' : 'Detail'}
+                        </Text>
+                        <Ionicons
+                          name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                          size={14}
+                          color={colors.secondary}
+                        />
+                      </TouchableOpacity>
+                    </View>
+
+                    <View style={styles.badgeRow}>
+                      <View style={styles.distBadge}>
+                        <Ionicons
+                          name="navigate-outline"
+                          size={12}
+                          color={colors.primaryDark}
+                        />
+                        <Text style={styles.distBadgeText}>
+                          {hasRoute
+                            ? formatDistance(trip.distanceMeters)
+                            : '1 titik lokasi'}
+                        </Text>
+                      </View>
+                      {hasRoute && (
+                        <View style={styles.durBadge}>
+                          <Ionicons
+                            name="time-outline"
+                            size={12}
+                            color={colors.textSecondary}
+                          />
+                          <Text style={styles.durBadgeText}>
+                            {formatDurationMinutes(trip.durationMinutes)}
+                          </Text>
+                        </View>
                       )}
-                    </View>
-                    <View style={styles.timelineCard}>
-                      <View style={styles.timelineTop}>
-                        <Text style={styles.timeText}>
-                          {formatClockTime(pt.recordedAt)}
-                        </Text>
-                        <Text style={styles.dateText}>
-                          {formatIndonesianDate(dateKey)}
+                      <View style={styles.speedBadge}>
+                        <Ionicons
+                          name="speedometer-outline"
+                          size={12}
+                          color={colors.secondary}
+                        />
+                        <Text style={styles.speedBadgeText}>
+                          {formatSpeedKmh(trip.maxSpeedKmh)}
                         </Text>
                       </View>
-                      <View style={styles.badgeRow}>
-                        <View style={styles.distBadge}>
-                          <Ionicons
-                            name="navigate-outline"
-                            size={12}
-                            color={colors.primaryDark}
-                          />
-                          <Text style={styles.distBadgeText}>
-                            {pt.distanceMeters > 0
-                              ? `+${formatDistance(pt.distanceMeters)}`
-                              : 'Titik awal'}
-                          </Text>
-                        </View>
-                        <View style={styles.speedBadge}>
-                          <Ionicons
-                            name="speedometer-outline"
-                            size={12}
-                            color={colors.secondary}
-                          />
-                          <Text style={styles.speedBadgeText}>
-                            {formatSpeedKmh(pt.speedKmh)}
-                          </Text>
-                        </View>
-                      </View>
                     </View>
+
+                    {isExpanded && (
+                      <View style={styles.pointsDetailBox}>
+                        {[...trip.points].reverse().map((pt) => (
+                          <View key={pt.id} style={styles.pointRow}>
+                            <Text style={styles.pointTime}>
+                              {formatClockTime(pt.recordedAt)}
+                            </Text>
+                            <Text style={styles.pointMeta}>
+                              {pt.distanceMeters > 0
+                                ? `+${formatDistance(pt.distanceMeters)}`
+                                : 'Titik awal'}{' '}
+                              • {formatSpeedKmh(pt.speedKmh)}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    )}
+
+                    <PrimaryButton
+                      title={
+                        hasRoute
+                          ? 'Tampilkan Rute Jalan di Peta'
+                          : 'Lihat Titik di Peta'
+                      }
+                      variant={hasRoute ? 'primary' : 'outline'}
+                      onPress={() => {
+                        if (hasRoute) {
+                          onShowTripRoute(trip, activeName);
+                        } else {
+                          onFocusPoint(
+                            singlePt.latitude,
+                            singlePt.longitude,
+                            `${activeName} (${formatClockTime(
+                              singlePt.recordedAt
+                            )})`
+                          );
+                        }
+                        onClose();
+                      }}
+                      style={styles.tripBtn}
+                    />
                   </View>
                 );
               })}
             </ScrollView>
           )}
-
-          <View style={styles.footerRow}>
-            <PrimaryButton
-              title="Tampilkan Rute di Peta"
-              onPress={handleShowRoute}
-              disabled={filteredPoints.length < 2}
-              style={styles.footerBtn}
-            />
-          </View>
         </View>
       </View>
     </Modal>
@@ -334,13 +393,17 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: radii.lg,
     borderTopRightRadius: radii.lg,
     padding: spacing.lg,
-    height: '82%',
+    height: '84%',
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     marginBottom: spacing.md,
+  },
+  headerTextWrap: {
+    flex: 1,
+    marginRight: spacing.sm,
   },
   title: {
     fontSize: 18,
@@ -444,60 +507,49 @@ const styles = StyleSheet.create({
   listScroll: {
     flex: 1,
   },
-  timelineRow: {
-    flexDirection: 'row',
-    minHeight: 68,
-  },
-  timelineCol: {
-    width: 24,
-    alignItems: 'center',
-  },
-  dot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: colors.secondary,
-    marginTop: 6,
-  },
-  dotLatest: {
-    backgroundColor: colors.primary,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-  },
-  line: {
-    width: 2,
-    flex: 1,
-    backgroundColor: colors.border,
-    marginVertical: 3,
-  },
-  timelineCard: {
-    flex: 1,
+  tripCard: {
     backgroundColor: colors.background,
-    borderRadius: radii.sm,
+    borderRadius: radii.md,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: 10,
-    marginBottom: 8,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
   },
-  timelineTop: {
+  tripHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
+    alignItems: 'flex-start',
+    marginBottom: 8,
   },
-  timeText: {
+  tripTitle: {
     fontSize: 14,
     fontWeight: '800',
     color: colors.text,
   },
-  dateText: {
+  tripDate: {
     fontSize: 11,
     color: colors.textSecondary,
+    marginTop: 2,
+  },
+  detailToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: radii.full,
+    backgroundColor: colors.secondaryLight,
+  },
+  detailToggleText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.secondary,
   },
   badgeRow: {
     flexDirection: 'row',
-    gap: 8,
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 10,
   },
   distBadge: {
     flexDirection: 'row',
@@ -513,6 +565,22 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.primaryDark,
   },
+  durBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: radii.full,
+  },
+  durBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.textSecondary,
+  },
   speedBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -527,10 +595,30 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.secondary,
   },
-  footerRow: {
-    paddingTop: spacing.sm,
+  pointsDetailBox: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 8,
+    marginBottom: 10,
+    gap: 6,
   },
-  footerBtn: {
-    width: '100%',
+  pointRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  pointTime: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  pointMeta: {
+    fontSize: 11,
+    color: colors.textSecondary,
+  },
+  tripBtn: {
+    paddingVertical: 10,
   },
 });

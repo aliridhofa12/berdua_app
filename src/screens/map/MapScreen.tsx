@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Platform,
   StyleSheet,
@@ -24,6 +25,11 @@ import {
   startBackgroundTracking,
   stopBackgroundTracking,
 } from '../../services/locationService';
+import {
+  LatLng,
+  RoutedPathResult,
+  fetchRoadRoute,
+} from '../../services/routingService';
 import { cardShadow, colors, radii, spacing } from '../../theme/theme';
 import { LocationHistoryPoint } from '../../types';
 import { formatClockTime } from '../../utils/date';
@@ -33,6 +39,7 @@ import {
   formatRelativeTime,
   formatSpeedKmh,
 } from '../../utils/geo';
+import { TravelTrip, formatDurationMinutes } from '../../utils/trips';
 
 const DEFAULT_REGION = {
   latitude: -6.2088,
@@ -59,8 +66,19 @@ export function MapScreen() {
   const [myMarkerTracking, setMyMarkerTracking] = useState(true);
   const [partnerMarkerTracking, setPartnerMarkerTracking] = useState(true);
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
-  const [routePoints, setRoutePoints] = useState<LocationHistoryPoint[]>([]);
-  const [routeLabel, setRouteLabel] = useState<string | null>(null);
+  const [loadingTripRoute, setLoadingTripRoute] = useState(false);
+  const [activeTripRoute, setActiveTripRoute] = useState<{
+    coordinates: LatLng[];
+    startPoint: LocationHistoryPoint;
+    endPoint: LocationHistoryPoint;
+    label: string;
+    distanceMeters: number;
+    durationSeconds: number;
+    isRoadSnapped: boolean;
+  } | null>(null);
+  const [loadingPartnerRoute, setLoadingPartnerRoute] = useState(false);
+  const [partnerRoadRoute, setPartnerRoadRoute] =
+    useState<RoutedPathResult | null>(null);
   const [localPreviewLoc, setLocalPreviewLoc] = useState<{
     latitude: number;
     longitude: number;
@@ -255,20 +273,79 @@ export function MapScreen() {
     setBgTrackingEnabled(true);
   };
 
-  const handleShowHistoryRoute = (
-    points: LocationHistoryPoint[],
+  const handleShowTripRoute = async (
+    trip: TravelTrip,
+    ownerName: string
+  ) => {
+    if (trip.points.length < 2) return;
+    setPartnerRoadRoute(null);
+    setLoadingTripRoute(true);
+    try {
+      const result = await fetchRoadRoute(trip.points);
+      const label = `${ownerName} (${formatClockTime(
+        trip.startedAt
+      )}–${formatClockTime(trip.endedAt)})`;
+      setActiveTripRoute({
+        coordinates: result.coordinates,
+        startPoint: trip.points[0],
+        endPoint: trip.points[trip.points.length - 1],
+        label,
+        distanceMeters: result.isRoadSnapped
+          ? result.distanceMeters
+          : trip.distanceMeters,
+        durationSeconds: result.durationSeconds,
+        isRoadSnapped: result.isRoadSnapped,
+      });
+
+      if (result.coordinates.length >= 2) {
+        mapRef.current?.fitToCoordinates(result.coordinates, {
+          edgePadding: { top: 120, right: 60, bottom: 230, left: 60 },
+          animated: true,
+        });
+      }
+    } finally {
+      setLoadingTripRoute(false);
+    }
+  };
+
+  const handleFocusHistoryPoint = (
+    lat: number,
+    lon: number,
     label: string
   ) => {
-    setRoutePoints(points);
-    setRouteLabel(label);
-    if (points.length >= 2) {
-      mapRef.current?.fitToCoordinates(
-        points.map((p) => ({ latitude: p.latitude, longitude: p.longitude })),
+    setActiveTripRoute(null);
+    setPartnerRoadRoute(null);
+    focusCoordinate(lat, lon);
+    Alert.alert('Titik Riwayat', label);
+  };
+
+  const handleTogglePartnerRoadRoute = async () => {
+    if (partnerRoadRoute) {
+      setPartnerRoadRoute(null);
+      return;
+    }
+    if (!effectiveMyLocation || !partnerLocation || !partnerIsVisible) return;
+    setLoadingPartnerRoute(true);
+    try {
+      const result = await fetchRoadRoute([
         {
+          latitude: effectiveMyLocation.latitude,
+          longitude: effectiveMyLocation.longitude,
+        },
+        {
+          latitude: partnerLocation.latitude,
+          longitude: partnerLocation.longitude,
+        },
+      ]);
+      setPartnerRoadRoute(result);
+      if (result.coordinates.length >= 2) {
+        mapRef.current?.fitToCoordinates(result.coordinates, {
           edgePadding: { top: 110, right: 60, bottom: 230, left: 60 },
           animated: true,
-        }
-      );
+        });
+      }
+    } finally {
+      setLoadingPartnerRoute(false);
     }
   };
 
@@ -333,56 +410,60 @@ export function MapScreen() {
             </Marker>
           )}
 
-          {effectiveMyLocation &&
+          {!activeTripRoute &&
+            effectiveMyLocation &&
             sharingEnabled &&
             partnerLocation &&
             partnerIsVisible && (
               <Polyline
-                coordinates={[
-                  {
-                    latitude: effectiveMyLocation.latitude,
-                    longitude: effectiveMyLocation.longitude,
-                  },
-                  {
-                    latitude: partnerLocation.latitude,
-                    longitude: partnerLocation.longitude,
-                  },
-                ]}
+                coordinates={
+                  partnerRoadRoute && partnerRoadRoute.coordinates.length >= 2
+                    ? partnerRoadRoute.coordinates
+                    : [
+                        {
+                          latitude: effectiveMyLocation.latitude,
+                          longitude: effectiveMyLocation.longitude,
+                        },
+                        {
+                          latitude: partnerLocation.latitude,
+                          longitude: partnerLocation.longitude,
+                        },
+                      ]
+                }
                 strokeColor={colors.primary}
-                strokeWidth={3}
-                lineDashPattern={[8, 6]}
+                strokeWidth={partnerRoadRoute ? 4 : 3}
+                lineDashPattern={partnerRoadRoute ? undefined : [8, 6]}
               />
             )}
 
-          {routePoints.length >= 2 && (
+          {activeTripRoute && activeTripRoute.coordinates.length >= 2 && (
             <>
               <Polyline
-                coordinates={routePoints.map((p) => ({
-                  latitude: p.latitude,
-                  longitude: p.longitude,
-                }))}
+                coordinates={activeTripRoute.coordinates}
                 strokeColor={colors.secondary}
                 strokeWidth={4}
               />
               <Marker
                 coordinate={{
-                  latitude: routePoints[0].latitude,
-                  longitude: routePoints[0].longitude,
+                  latitude: activeTripRoute.startPoint.latitude,
+                  longitude: activeTripRoute.startPoint.longitude,
                 }}
-                title="Titik Awal"
-                description={`${formatClockTime(routePoints[0].recordedAt)}`}
+                title="Mulai Perjalanan"
+                description={`${formatClockTime(
+                  activeTripRoute.startPoint.recordedAt
+                )}`}
                 pinColor="#2ECC71"
               />
               <Marker
                 coordinate={{
-                  latitude: routePoints[routePoints.length - 1].latitude,
-                  longitude: routePoints[routePoints.length - 1].longitude,
+                  latitude: activeTripRoute.endPoint.latitude,
+                  longitude: activeTripRoute.endPoint.longitude,
                 }}
-                title="Titik Terakhir"
+                title="Akhir Perjalanan"
                 description={`${formatClockTime(
-                  routePoints[routePoints.length - 1].recordedAt
+                  activeTripRoute.endPoint.recordedAt
                 )} • ${formatSpeedKmh(
-                  routePoints[routePoints.length - 1].speedKmh
+                  activeTripRoute.endPoint.speedKmh
                 )}`}
                 pinColor={colors.secondary}
               />
@@ -413,8 +494,18 @@ export function MapScreen() {
                   ? 'Belum terhubung pasangan • Tap'
                   : partnerLocation && !partnerIsVisible
                   ? `${partnerProfile?.displayName ?? 'Pasangan'} sedang menjeda lokasi`
+                  : partnerRoadRoute && !activeTripRoute
+                  ? `Jalan nyata: ${formatDistance(
+                      partnerRoadRoute.distanceMeters
+                    )}${
+                      partnerRoadRoute.durationSeconds > 0
+                        ? ` (~${formatDurationMinutes(
+                            partnerRoadRoute.durationSeconds / 60
+                          )})`
+                        : ''
+                    }`
                   : distanceLabel
-                  ? `Jarak kalian: ${distanceLabel}`
+                  ? `Jarak lurus: ${distanceLabel}`
                   : 'Menunggu sinyal GPS...'}
               </Text>
             </TouchableOpacity>
@@ -434,17 +525,23 @@ export function MapScreen() {
             )}
           </View>
 
-          {routePoints.length >= 2 && routeLabel && (
+          {loadingTripRoute && (
             <View style={styles.routeBanner}>
-              <Text style={styles.routeBannerText} numberOfLines={1}>
-                Rute: {routeLabel} ({routePoints.length} titik)
+              <ActivityIndicator size="small" color={colors.secondary} />
+              <Text style={[styles.routeBannerText, { marginLeft: 8 }]}>
+                Menyesuaikan rute ke jalan raya...
               </Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setRoutePoints([]);
-                  setRouteLabel(null);
-                }}
-              >
+            </View>
+          )}
+
+          {!loadingTripRoute && activeTripRoute && (
+            <View style={styles.routeBanner}>
+              <Text style={styles.routeBannerText} numberOfLines={2}>
+                {activeTripRoute.label} •{' '}
+                {formatDistance(activeTripRoute.distanceMeters)} (
+                {activeTripRoute.isRoadSnapped ? 'Jalur jalan' : 'Garis GPS'})
+              </Text>
+              <TouchableOpacity onPress={() => setActiveTripRoute(null)}>
                 <Text style={styles.routeCloseText}>Tutup</Text>
               </TouchableOpacity>
             </View>
@@ -525,22 +622,66 @@ export function MapScreen() {
                       : 'Belum ada data lokasi'}
                   </Text>
                 </View>
-                <View style={styles.batteryChip}>
-                  <Ionicons
-                    name={
-                      partnerLocation?.isCharging
-                        ? 'battery-charging'
-                        : 'battery-half'
-                    }
-                    size={16}
-                    color={colors.secondary}
-                  />
-                  <Text style={styles.batteryText}>
-                    {partnerLocation?.batteryLevel !== null &&
-                    partnerLocation?.batteryLevel !== undefined
-                      ? `${partnerLocation.batteryLevel}%`
-                      : '--'}
-                  </Text>
+                <View style={styles.rightChipsRow}>
+                  {effectiveMyLocation &&
+                    sharingEnabled &&
+                    partnerLocation &&
+                    partnerIsVisible &&
+                    !activeTripRoute && (
+                      <TouchableOpacity
+                        onPress={handleTogglePartnerRoadRoute}
+                        disabled={loadingPartnerRoute}
+                        style={[
+                          styles.roadChip,
+                          partnerRoadRoute && styles.roadChipActive,
+                        ]}
+                      >
+                        {loadingPartnerRoute ? (
+                          <ActivityIndicator
+                            size="small"
+                            color={
+                              partnerRoadRoute ? colors.white : colors.primary
+                            }
+                          />
+                        ) : (
+                          <>
+                            <Ionicons
+                              name="car-outline"
+                              size={14}
+                              color={
+                                partnerRoadRoute ? colors.white : colors.primary
+                              }
+                            />
+                            <Text
+                              style={[
+                                styles.roadChipText,
+                                partnerRoadRoute && styles.roadChipTextActive,
+                              ]}
+                            >
+                              {partnerRoadRoute ? 'Jalur Nyata ✓' : 'Jalur Nyata'}
+                            </Text>
+                          </>
+                        )}
+                      </TouchableOpacity>
+                    )}
+
+                  <View style={styles.batteryChip}>
+                    <Ionicons
+                      name={
+                        partnerLocation?.isCharging
+                          ? 'battery-charging'
+                          : 'battery-half'
+                      }
+                      size={16}
+                      color={colors.secondary}
+                    />
+                    <Text style={styles.batteryText}>
+                      {partnerLocation?.batteryLevel !== null &&
+                      partnerLocation?.batteryLevel !== undefined
+                        ? `${partnerLocation.batteryLevel}%`
+                        : '--'}
+                    </Text>
+                  </View>
                 </View>
               </View>
 
@@ -587,7 +728,8 @@ export function MapScreen() {
           myName={userProfile?.displayName ?? 'Kamu'}
           partnerName={partnerProfile?.displayName ?? 'Pasangan'}
           onClose={() => setHistoryModalOpen(false)}
-          onShowRoute={handleShowHistoryRoute}
+          onShowTripRoute={handleShowTripRoute}
+          onFocusPoint={handleFocusHistoryPoint}
         />
       )}
     </SafeAreaView>
@@ -750,6 +892,31 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: radii.full,
+  },
+  rightChipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  roadChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.primaryLight,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radii.full,
+  },
+  roadChipActive: {
+    backgroundColor: colors.primary,
+  },
+  roadChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primaryDark,
+  },
+  roadChipTextActive: {
+    color: colors.white,
   },
   batteryText: {
     fontSize: 12,
