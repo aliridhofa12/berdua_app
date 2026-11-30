@@ -1,0 +1,785 @@
+import { Ionicons } from '@expo/vector-icons';
+import * as Location from 'expo-location';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  Platform,
+  StyleSheet,
+  Switch,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import MapView, { Marker, PROVIDER_GOOGLE, Polyline } from 'react-native-maps';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Avatar } from '../../components/Avatar';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SetupRequiredBanner } from '../../components/SetupRequiredBanner';
+import { TravelHistoryModal } from '../../components/TravelHistoryModal';
+import { useAuth } from '../../context/AuthContext';
+import {
+  isBackgroundTrackingActive,
+  refreshCurrentLocationOnce,
+  setLocationSharingEnabled,
+  startBackgroundTracking,
+  stopBackgroundTracking,
+} from '../../services/locationService';
+import { cardShadow, colors, radii, spacing } from '../../theme/theme';
+import { LocationHistoryPoint } from '../../types';
+import { formatClockTime } from '../../utils/date';
+import {
+  calculateDistanceMeters,
+  formatDistance,
+  formatRelativeTime,
+  formatSpeedKmh,
+} from '../../utils/geo';
+
+const DEFAULT_REGION = {
+  latitude: -6.2088,
+  longitude: 106.8456,
+  latitudeDelta: 0.08,
+  longitudeDelta: 0.08,
+};
+
+export function MapScreen() {
+  const {
+    authUser,
+    userProfile,
+    partnerProfile,
+    couple,
+    myLocation,
+    partnerLocation,
+    openPairingScreen,
+    isGoogleMapsConfigured,
+  } = useAuth();
+
+  const mapRef = useRef<MapView | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [bgTrackingEnabled, setBgTrackingEnabled] = useState(false);
+  const [myMarkerTracking, setMyMarkerTracking] = useState(true);
+  const [partnerMarkerTracking, setPartnerMarkerTracking] = useState(true);
+  const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const [routePoints, setRoutePoints] = useState<LocationHistoryPoint[]>([]);
+  const [routeLabel, setRouteLabel] = useState<string | null>(null);
+  const [localPreviewLoc, setLocalPreviewLoc] = useState<{
+    latitude: number;
+    longitude: number;
+    updatedAt: number;
+  } | null>(null);
+
+  const uid = authUser?.id ?? '';
+  const coupleId = couple?.id ?? '';
+  const sharingEnabled = userProfile?.locationSharingEnabled !== false;
+  const effectiveMyLocation = couple ? myLocation : localPreviewLoc;
+
+  useEffect(() => {
+    setMyMarkerTracking(true);
+  }, [userProfile?.avatarUrl]);
+
+  useEffect(() => {
+    setPartnerMarkerTracking(true);
+  }, [partnerProfile?.avatarUrl]);
+
+  useEffect(() => {
+    isBackgroundTrackingActive().then(setBgTrackingEnabled);
+  }, []);
+
+  // Jika belum terhubung pasangan, tetap ambil lokasi GPS lokal untuk pratinjau peta
+  useEffect(() => {
+    if (couple) return;
+    let active = true;
+    Location.requestForegroundPermissionsAsync()
+      .then(({ status }) => {
+        if (status !== 'granted') return null;
+        return Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+      })
+      .then((pos) => {
+        if (!active || !pos) return;
+        setLocalPreviewLoc({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          updatedAt: Date.now(),
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [couple]);
+
+  const partnerIsVisible = Boolean(
+    couple && partnerLocation && partnerLocation.isSharing !== false
+  );
+
+  const distanceLabel = useMemo(() => {
+    if (!effectiveMyLocation || !partnerLocation || !partnerIsVisible) {
+      return null;
+    }
+    const meters = calculateDistanceMeters(
+      effectiveMyLocation.latitude,
+      effectiveMyLocation.longitude,
+      partnerLocation.latitude,
+      partnerLocation.longitude
+    );
+    return formatDistance(meters);
+  }, [effectiveMyLocation, partnerLocation, partnerIsVisible]);
+
+  const initialRegion = useMemo(() => {
+    if (partnerLocation && partnerIsVisible) {
+      return {
+        latitude: partnerLocation.latitude,
+        longitude: partnerLocation.longitude,
+        latitudeDelta: 0.03,
+        longitudeDelta: 0.03,
+      };
+    }
+    if (effectiveMyLocation) {
+      return {
+        latitude: effectiveMyLocation.latitude,
+        longitude: effectiveMyLocation.longitude,
+        latitudeDelta: 0.03,
+        longitudeDelta: 0.03,
+      };
+    }
+    return DEFAULT_REGION;
+  }, [effectiveMyLocation, partnerLocation, partnerIsVisible]);
+
+  const focusCoordinate = (lat: number, lon: number) => {
+    mapRef.current?.animateToRegion(
+      {
+        latitude: lat,
+        longitude: lon,
+        latitudeDelta: 0.015,
+        longitudeDelta: 0.015,
+      },
+      500
+    );
+  };
+
+  const fitBothMarkers = () => {
+    if (effectiveMyLocation && partnerLocation && partnerIsVisible) {
+      mapRef.current?.fitToCoordinates(
+        [
+          {
+            latitude: effectiveMyLocation.latitude,
+            longitude: effectiveMyLocation.longitude,
+          },
+          {
+            latitude: partnerLocation.latitude,
+            longitude: partnerLocation.longitude,
+          },
+        ],
+        {
+          edgePadding: { top: 90, right: 60, bottom: 220, left: 60 },
+          animated: true,
+        }
+      );
+    } else if (effectiveMyLocation) {
+      focusCoordinate(
+        effectiveMyLocation.latitude,
+        effectiveMyLocation.longitude
+      );
+    } else if (partnerLocation && partnerIsVisible) {
+      focusCoordinate(partnerLocation.latitude, partnerLocation.longitude);
+    }
+  };
+
+  const handleRefreshNow = async () => {
+    setRefreshing(true);
+    try {
+      if (!coupleId || !uid) {
+        const perm = await Location.requestForegroundPermissionsAsync();
+        if (perm.status !== 'granted') {
+          throw new Error('Izin lokasi belum diberikan.');
+        }
+        const current = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+        setLocalPreviewLoc({
+          latitude: current.coords.latitude,
+          longitude: current.coords.longitude,
+          updatedAt: Date.now(),
+        });
+        focusCoordinate(current.coords.latitude, current.coords.longitude);
+        return;
+      }
+      const updated = await refreshCurrentLocationOnce(coupleId, uid);
+      if (updated) {
+        focusCoordinate(updated.latitude, updated.longitude);
+      }
+    } catch (err) {
+      Alert.alert(
+        'Gagal Memperbarui Lokasi',
+        err instanceof Error ? err.message : 'Pastikan GPS dan izin lokasi aktif.'
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleToggleSharing = async (value: boolean) => {
+    if (!uid || !coupleId) return;
+    await setLocationSharingEnabled(uid, coupleId, value);
+    if (!value) {
+      setBgTrackingEnabled(false);
+    }
+  };
+
+  const handleToggleBackground = async (value: boolean) => {
+    if (!uid || !coupleId) return;
+    if (!value) {
+      await stopBackgroundTracking();
+      setBgTrackingEnabled(false);
+      return;
+    }
+
+    if (!sharingEnabled) {
+      Alert.alert(
+        'Berbagi Lokasi Nonaktif',
+        'Aktifkan "Bagikan Lokasiku" terlebih dahulu.'
+      );
+      return;
+    }
+
+    const res = await startBackgroundTracking(coupleId, uid);
+    if (!res.ok) {
+      setBgTrackingEnabled(false);
+      Alert.alert(
+        'Tracking Background',
+        res.reason || 'Tidak dapat mengaktifkan tracking background.'
+      );
+      return;
+    }
+    setBgTrackingEnabled(true);
+  };
+
+  const handleShowHistoryRoute = (
+    points: LocationHistoryPoint[],
+    label: string
+  ) => {
+    setRoutePoints(points);
+    setRouteLabel(label);
+    if (points.length >= 2) {
+      mapRef.current?.fitToCoordinates(
+        points.map((p) => ({ latitude: p.latitude, longitude: p.longitude })),
+        {
+          edgePadding: { top: 110, right: 60, bottom: 230, left: 60 },
+          animated: true,
+        }
+      );
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top']}>
+      <View style={styles.mapContainer}>
+        <MapView
+          ref={mapRef}
+          style={styles.map}
+          provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
+          initialRegion={initialRegion}
+          showsUserLocation={false}
+          showsMyLocationButton={false}
+        >
+          {effectiveMyLocation && sharingEnabled && (
+            <Marker
+              key={`me-${userProfile?.avatarUrl ?? 'none'}`}
+              coordinate={{
+                latitude: effectiveMyLocation.latitude,
+                longitude: effectiveMyLocation.longitude,
+              }}
+              tracksViewChanges={myMarkerTracking}
+              title="Lokasimu"
+              description={`Diperbarui ${formatRelativeTime(
+                effectiveMyLocation.updatedAt
+              )}`}
+            >
+              <View style={[styles.avatarMarkerPin, styles.myPinBorder]}>
+                <Avatar
+                  avatarUrl={userProfile?.avatarUrl}
+                  name={userProfile?.displayName ?? 'Kamu'}
+                  size={34}
+                  fallbackColor={colors.secondary}
+                  onImageLoad={() => setMyMarkerTracking(false)}
+                />
+              </View>
+            </Marker>
+          )}
+
+          {partnerLocation && partnerIsVisible && (
+            <Marker
+              key={`partner-${partnerProfile?.avatarUrl ?? 'none'}`}
+              coordinate={{
+                latitude: partnerLocation.latitude,
+                longitude: partnerLocation.longitude,
+              }}
+              tracksViewChanges={partnerMarkerTracking}
+              title={partnerProfile?.displayName ?? 'Pasangan'}
+              description={`Diperbarui ${formatRelativeTime(
+                partnerLocation.updatedAt
+              )}`}
+            >
+              <View style={[styles.avatarMarkerPin, styles.partnerPinBorder]}>
+                <Avatar
+                  avatarUrl={partnerProfile?.avatarUrl}
+                  name={partnerProfile?.displayName ?? 'Pasangan'}
+                  size={34}
+                  fallbackColor={colors.primary}
+                  onImageLoad={() => setPartnerMarkerTracking(false)}
+                />
+              </View>
+            </Marker>
+          )}
+
+          {effectiveMyLocation &&
+            sharingEnabled &&
+            partnerLocation &&
+            partnerIsVisible && (
+              <Polyline
+                coordinates={[
+                  {
+                    latitude: effectiveMyLocation.latitude,
+                    longitude: effectiveMyLocation.longitude,
+                  },
+                  {
+                    latitude: partnerLocation.latitude,
+                    longitude: partnerLocation.longitude,
+                  },
+                ]}
+                strokeColor={colors.primary}
+                strokeWidth={3}
+                lineDashPattern={[8, 6]}
+              />
+            )}
+
+          {routePoints.length >= 2 && (
+            <>
+              <Polyline
+                coordinates={routePoints.map((p) => ({
+                  latitude: p.latitude,
+                  longitude: p.longitude,
+                }))}
+                strokeColor={colors.secondary}
+                strokeWidth={4}
+              />
+              <Marker
+                coordinate={{
+                  latitude: routePoints[0].latitude,
+                  longitude: routePoints[0].longitude,
+                }}
+                title="Titik Awal"
+                description={`${formatClockTime(routePoints[0].recordedAt)}`}
+                pinColor="#2ECC71"
+              />
+              <Marker
+                coordinate={{
+                  latitude: routePoints[routePoints.length - 1].latitude,
+                  longitude: routePoints[routePoints.length - 1].longitude,
+                }}
+                title="Titik Terakhir"
+                description={`${formatClockTime(
+                  routePoints[routePoints.length - 1].recordedAt
+                )} • ${formatSpeedKmh(
+                  routePoints[routePoints.length - 1].speedKmh
+                )}`}
+                pinColor={colors.secondary}
+              />
+            </>
+          )}
+        </MapView>
+
+        {/* Top Floating Distance Banner */}
+        <View style={styles.topOverlay}>
+          {!isGoogleMapsConfigured && Platform.OS === 'android' && (
+            <SetupRequiredBanner
+              title="Google Maps API Key Belum Diisi"
+              message="Isi EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY di .env sebelum membangun APK / Dev Build agar peta Google tampil penuh."
+            />
+          )}
+
+          <View style={styles.topRow}>
+            <TouchableOpacity
+              activeOpacity={couple ? 1 : 0.85}
+              onPress={() => {
+                if (!couple) openPairingScreen();
+              }}
+              style={[styles.distancePill, styles.distancePillFlex]}
+            >
+              <Ionicons name="heart-circle" size={20} color={colors.primary} />
+              <Text style={styles.distanceText} numberOfLines={1}>
+                {!couple
+                  ? 'Belum terhubung pasangan • Tap'
+                  : partnerLocation && !partnerIsVisible
+                  ? `${partnerProfile?.displayName ?? 'Pasangan'} sedang menjeda lokasi`
+                  : distanceLabel
+                  ? `Jarak kalian: ${distanceLabel}`
+                  : 'Menunggu sinyal GPS...'}
+              </Text>
+            </TouchableOpacity>
+
+            {couple && (
+              <TouchableOpacity
+                onPress={() => setHistoryModalOpen(true)}
+                style={styles.historyBtn}
+              >
+                <Ionicons
+                  name="footsteps"
+                  size={16}
+                  color={colors.white}
+                />
+                <Text style={styles.historyBtnText}>Riwayat</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {routePoints.length >= 2 && routeLabel && (
+            <View style={styles.routeBanner}>
+              <Text style={styles.routeBannerText} numberOfLines={1}>
+                Rute: {routeLabel} ({routePoints.length} titik)
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setRoutePoints([]);
+                  setRouteLabel(null);
+                }}
+              >
+                <Text style={styles.routeCloseText}>Tutup</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+
+        {/* Floating Action Buttons */}
+        <View style={styles.fabColumn}>
+          <TouchableOpacity
+            style={styles.fab}
+            onPress={() =>
+              effectiveMyLocation &&
+              focusCoordinate(
+                effectiveMyLocation.latitude,
+                effectiveMyLocation.longitude
+              )
+            }
+          >
+            <Ionicons name="locate" size={20} color={colors.secondary} />
+          </TouchableOpacity>
+          {couple && (
+            <TouchableOpacity
+              style={styles.fab}
+              onPress={() =>
+                partnerLocation &&
+                partnerIsVisible &&
+                focusCoordinate(
+                  partnerLocation.latitude,
+                  partnerLocation.longitude
+                )
+              }
+            >
+              <Ionicons name="heart" size={20} color={colors.primary} />
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity style={styles.fab} onPress={fitBothMarkers}>
+            <Ionicons name="scan-outline" size={20} color={colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.fab}
+            onPress={handleRefreshNow}
+            disabled={refreshing}
+          >
+            <Ionicons
+              name={refreshing ? 'hourglass-outline' : 'refresh'}
+              size={20}
+              color={colors.text}
+            />
+          </TouchableOpacity>
+        </View>
+
+        {/* Bottom Info Sheet */}
+        <View style={styles.bottomSheet}>
+          {!couple ? (
+            <View>
+              <Text style={styles.partnerName}>Pratinjau Peta Aktif</Text>
+              <Text style={styles.unpairedMapDesc}>
+                Hubungkan akun pasanganmu agar bisa melihat posisi real-time,
+                jarak, dan status baterai pasangan di peta ini.
+              </Text>
+              <PrimaryButton
+                title="Hubungkan Pasangan ❤️"
+                onPress={openPairingScreen}
+              />
+            </View>
+          ) : (
+            <>
+              <View style={styles.partnerRow}>
+                <View style={styles.partnerInfo}>
+                  <Text style={styles.partnerName}>
+                    {partnerProfile?.displayName ?? 'Pasangan'}
+                  </Text>
+                  <Text style={styles.partnerMeta}>
+                    {partnerLocation
+                      ? `${formatRelativeTime(
+                          partnerLocation.updatedAt
+                        )} • ${formatSpeedKmh(partnerLocation.speed)}`
+                      : 'Belum ada data lokasi'}
+                  </Text>
+                </View>
+                <View style={styles.batteryChip}>
+                  <Ionicons
+                    name={
+                      partnerLocation?.isCharging
+                        ? 'battery-charging'
+                        : 'battery-half'
+                    }
+                    size={16}
+                    color={colors.secondary}
+                  />
+                  <Text style={styles.batteryText}>
+                    {partnerLocation?.batteryLevel !== null &&
+                    partnerLocation?.batteryLevel !== undefined
+                      ? `${partnerLocation.batteryLevel}%`
+                      : '--'}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchLabelWrap}>
+                  <Text style={styles.switchTitle}>Bagikan Lokasiku</Text>
+                  <Text style={styles.switchSub}>
+                    Pasangan bisa melihat posisi & baterai HP kamu
+                  </Text>
+                </View>
+                <Switch
+                  value={sharingEnabled}
+                  onValueChange={handleToggleSharing}
+                  trackColor={{ false: '#D5CED8', true: colors.primaryLight }}
+                  thumbColor={sharingEnabled ? colors.primary : '#F4F3F4'}
+                />
+              </View>
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchLabelWrap}>
+                  <Text style={styles.switchTitle}>Tracking di Background</Text>
+                  <Text style={styles.switchSub}>
+                    Perlu Dev Build / APK agar tetap aktif saat aplikasi ditutup
+                  </Text>
+                </View>
+                <Switch
+                  value={bgTrackingEnabled}
+                  onValueChange={handleToggleBackground}
+                  trackColor={{ false: '#D5CED8', true: colors.secondaryLight }}
+                  thumbColor={bgTrackingEnabled ? colors.secondary : '#F4F3F4'}
+                />
+              </View>
+            </>
+          )}
+        </View>
+      </View>
+
+      {couple && (
+        <TravelHistoryModal
+          visible={historyModalOpen}
+          coupleId={coupleId}
+          myUid={uid}
+          partnerUid={partnerProfile?.uid ?? ''}
+          myName={userProfile?.displayName ?? 'Kamu'}
+          partnerName={partnerProfile?.displayName ?? 'Pasangan'}
+          onClose={() => setHistoryModalOpen(false)}
+          onShowRoute={handleShowHistoryRoute}
+        />
+      )}
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  mapContainer: {
+    flex: 1,
+  },
+  map: {
+    flex: 1,
+  },
+  avatarMarkerPin: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2.5,
+  },
+  myPinBorder: {
+    borderColor: colors.secondary,
+  },
+  partnerPinBorder: {
+    borderColor: colors.primary,
+  },
+  topOverlay: {
+    position: 'absolute',
+    top: 12,
+    left: 14,
+    right: 14,
+  },
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  distancePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: radii.full,
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...cardShadow,
+  },
+  distancePillFlex: {
+    flex: 1,
+  },
+  historyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.secondary,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    borderRadius: radii.full,
+    ...cardShadow,
+  },
+  historyBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.white,
+  },
+  routeBanner: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.secondaryLight,
+    borderWidth: 1,
+    borderColor: colors.secondary,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: radii.sm,
+  },
+  routeBannerText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.secondary,
+    flex: 1,
+    marginRight: 8,
+  },
+  routeCloseText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: colors.primaryDark,
+  },
+  distanceText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.text,
+    flex: 1,
+  },
+  fabColumn: {
+    position: 'absolute',
+    right: 14,
+    bottom: 200,
+    gap: 10,
+  },
+  fab: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...cardShadow,
+  },
+  bottomSheet: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 12,
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...cardShadow,
+  },
+  partnerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    marginBottom: 8,
+  },
+  partnerInfo: {
+    flex: 1,
+  },
+  partnerName: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: colors.text,
+  },
+  partnerMeta: {
+    fontSize: 12,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  batteryChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.secondaryLight,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radii.full,
+  },
+  batteryText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.secondary,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+  },
+  switchLabelWrap: {
+    flex: 1,
+    marginRight: spacing.sm,
+  },
+  switchTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  switchSub: {
+    fontSize: 11,
+    color: colors.textSecondary,
+  },
+  unpairedMapDesc: {
+    fontSize: 12,
+    color: colors.textSecondary,
+    marginTop: 4,
+    marginBottom: spacing.md,
+    lineHeight: 18,
+  },
+});

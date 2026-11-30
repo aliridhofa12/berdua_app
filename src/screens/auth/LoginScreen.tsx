@@ -1,0 +1,206 @@
+import { Ionicons } from '@expo/vector-icons';
+import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import React, { useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Card } from '../../components/Card';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SetupRequiredBanner } from '../../components/SetupRequiredBanner';
+import { useAuth } from '../../context/AuthContext';
+import { loginWithEmail, mapAuthError } from '../../services/authService';
+import { colors, radii, spacing } from '../../theme/theme';
+import { AuthStackParamList } from '../../types';
+
+type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
+
+export function LoginScreen({ navigation }: Props) {
+  const { isSupabaseConfigured } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const handleLogin = async () => {
+    setError(null);
+    if (!email.trim() || !password) {
+      setError('Mohon isi email dan kata sandi.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await loginWithEmail(email, password);
+    } catch (err) {
+      setError(mapAuthError(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.flex}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.header}>
+            <View style={styles.logoBadge}>
+              <Ionicons name="heart" size={34} color={colors.white} />
+            </View>
+            <Text style={styles.title}>Berdua</Text>
+            <Text style={styles.subtitle}>
+              Ruang privat untuk berbagi lokasi, cerita, dan momen berdua.
+            </Text>
+          </View>
+
+          {!isSupabaseConfigured && (
+            <SetupRequiredBanner
+              title="Supabase Belum Dikonfigurasi"
+              message="Salin .env.example ke .env dan isi Project URL & Anon Key Supabase agar login dan sinkronisasi pasangan berjalan."
+            />
+          )}
+
+          <Card>
+            <Text style={styles.cardTitle}>Masuk ke Akunmu</Text>
+
+            <Text style={styles.label}>Email</Text>
+            <TextInput
+              value={email}
+              onChangeText={setEmail}
+              placeholder="nama@email.com"
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              style={styles.input}
+            />
+
+            <Text style={styles.label}>Kata Sandi</Text>
+            <TextInput
+              value={password}
+              onChangeText={setPassword}
+              placeholder="Minimal 6 karakter"
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry
+              style={styles.input}
+            />
+
+            {error && <Text style={styles.errorText}>{error}</Text>}
+
+            <PrimaryButton
+              title="Masuk"
+              onPress={handleLogin}
+              loading={loading}
+              style={styles.submitBtn}
+            />
+
+            <View style={styles.footerRow}>
+              <Text style={styles.footerText}>Belum punya akun? </Text>
+              <TouchableOpacity onPress={() => navigation.navigate('Register')}>
+                <Text style={styles.footerLink}>Daftar Sekarang</Text>
+              </TouchableOpacity>
+            </View>
+          </Card>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  flex: {
+    flex: 1,
+  },
+  scroll: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    padding: spacing.lg,
+  },
+  header: {
+    alignItems: 'center',
+    marginBottom: spacing.lg,
+  },
+  logoBadge: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.md,
+  },
+  title: {
+    fontSize: 30,
+    fontWeight: '800',
+    color: colors.text,
+  },
+  subtitle: {
+    fontSize: 14,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginTop: 6,
+    lineHeight: 20,
+  },
+  cardTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.text,
+    marginBottom: spacing.md,
+  },
+  label: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textSecondary,
+    marginBottom: 6,
+  },
+  input: {
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: colors.text,
+    marginBottom: spacing.md,
+  },
+  errorText: {
+    color: colors.danger,
+    fontSize: 13,
+    marginBottom: spacing.md,
+    fontWeight: '500',
+  },
+  submitBtn: {
+    marginTop: 4,
+  },
+  footerRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    marginTop: spacing.md,
+  },
+  footerText: {
+    fontSize: 14,
+    color: colors.textSecondary,
+  },
+  footerLink: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+});
