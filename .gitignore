@@ -34,6 +34,7 @@ yarn-error.*
 .env
 .env*.local
 *firebase-adminsdk*.json
+google-services.json
 
 # typescript
 *.tsbuildinfo
