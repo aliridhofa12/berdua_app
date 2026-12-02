@@ -83,6 +83,7 @@ export async function sendTextMessage(
     return;
   }
 
+  const createdAt = Date.now();
   const { error } = await supabase.from('messages').insert({
     couple_id: coupleId,
     sender_id: senderId,
@@ -90,7 +91,7 @@ export async function sendTextMessage(
     text: cleanText,
     image_url: null,
     read_by: [senderId],
-    created_at: Date.now(),
+    created_at: createdAt,
   });
 
   if (error) {
@@ -101,7 +102,7 @@ export async function sendTextMessage(
     partnerPushToken,
     senderName || 'Pesan Baru ❤️',
     cleanText,
-    { screen: 'Chat' }
+    { screen: 'Chat', eventKey: `msg:${senderId}:${createdAt}` }
   );
 }
 
@@ -138,6 +139,7 @@ export async function sendImageMessage(
   senderName?: string
 ): Promise<void> {
   const imageUrl = await uploadChatImage(coupleId, localUri);
+  const createdAt = Date.now();
 
   const { error } = await supabase.from('messages').insert({
     couple_id: coupleId,
@@ -146,7 +148,7 @@ export async function sendImageMessage(
     text: caption.trim(),
     image_url: imageUrl,
     read_by: [senderId],
-    created_at: Date.now(),
+    created_at: createdAt,
   });
 
   if (error) {
@@ -157,7 +159,7 @@ export async function sendImageMessage(
     partnerPushToken,
     senderName || 'Foto Baru 📷',
     caption.trim() || 'Mengirim foto untukmu',
-    { screen: 'Chat' }
+    { screen: 'Chat', eventKey: `msg:${senderId}:${createdAt}` }
   );
 }
 

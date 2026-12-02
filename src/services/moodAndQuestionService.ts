@@ -36,6 +36,7 @@ export async function setMyMood(
   senderName?: string
 ): Promise<void> {
   const cleanNote = note.trim();
+  const updatedAt = Date.now();
   const { error } = await supabase.from('moods').upsert(
     {
       couple_id: coupleId,
@@ -43,7 +44,7 @@ export async function setMyMood(
       emoji,
       label,
       note: cleanNote,
-      updated_at: Date.now(),
+      updated_at: updatedAt,
     },
     { onConflict: 'couple_id,uid' }
   );
@@ -56,7 +57,7 @@ export async function setMyMood(
     partnerPushToken,
     `${senderName || 'Pasanganmu'} update mood ${emoji}`,
     cleanNote ? `${label}: "${cleanNote}"` : `Sedang merasa ${label}`,
-    { screen: 'Beranda' }
+    { screen: 'Beranda', eventKey: `mood:${uid}:${updatedAt}` }
   );
 }
 
@@ -181,13 +182,16 @@ export async function submitDailyAnswer(
   dateKey: string,
   question: DailyQuestion,
   uid: string,
-  answerText: string
+  answerText: string,
+  partnerPushToken?: string | null,
+  senderName?: string
 ): Promise<void> {
   const clean = answerText.trim();
   if (!clean) {
     return;
   }
 
+  const answeredAt = Date.now();
   const { error } = await supabase.from('daily_answers').upsert(
     {
       couple_id: coupleId,
@@ -196,7 +200,7 @@ export async function submitDailyAnswer(
       question_id: question.id,
       question_text: question.text,
       answer_text: clean,
-      answered_at: Date.now(),
+      answered_at: answeredAt,
     },
     { onConflict: 'couple_id,date_key,uid' }
   );
@@ -204,4 +208,11 @@ export async function submitDailyAnswer(
   if (error) {
     throw error;
   }
+
+  await sendExpoPushNotification(
+    partnerPushToken,
+    `${senderName || 'Pasanganmu'} menjawab Pertanyaan Harian 💬`,
+    'Buka Beranda untuk melihat jawabannya!',
+    { screen: 'Beranda', eventKey: `daily:${uid}:${answeredAt}` }
+  );
 }

@@ -56,7 +56,8 @@ const BUCKET_CATEGORIES: BucketCategory[] = [
 ];
 
 export function SharedScreen() {
-  const { authUser, userProfile, couple, openPairingScreen } = useAuth();
+  const { authUser, userProfile, partnerProfile, couple, openPairingScreen } =
+    useAuth();
   const [segment, setSegment] = useState<Segment>('notes');
   const [bucketFilter, setBucketFilter] = useState<BucketFilter>('all');
 
@@ -206,13 +207,17 @@ export function SharedScreen() {
           authorName: myName,
         });
       } else {
-        await createNote(coupleId, {
-          title: noteTitle.trim(),
-          content: noteContent.trim(),
-          color: noteColor,
-          authorId: uid,
-          authorName: myName,
-        });
+        await createNote(
+          coupleId,
+          {
+            title: noteTitle.trim(),
+            content: noteContent.trim(),
+            color: noteColor,
+            authorId: uid,
+            authorName: myName,
+          },
+          partnerProfile?.expoPushToken
+        );
       }
       setNoteModalOpen(false);
     } finally {
@@ -238,7 +243,14 @@ export function SharedScreen() {
     }
     setSaving(true);
     try {
-      await addBucketItem(coupleId, bucketTitle, bucketCategory, uid);
+      await addBucketItem(
+        coupleId,
+        bucketTitle,
+        bucketCategory,
+        uid,
+        partnerProfile?.expoPushToken,
+        myName
+      );
       setBucketTitle('');
       setBucketModalOpen(false);
     } finally {
@@ -260,13 +272,18 @@ export function SharedScreen() {
     }
     setSaving(true);
     try {
-      await addEvent(coupleId, {
-        title: eventTitle.trim(),
-        date: eventDate.trim(),
-        recurringYearly: eventRecurring,
-        notes: eventNotes.trim(),
-        createdBy: uid,
-      });
+      await addEvent(
+        coupleId,
+        {
+          title: eventTitle.trim(),
+          date: eventDate.trim(),
+          recurringYearly: eventRecurring,
+          notes: eventNotes.trim(),
+          createdBy: uid,
+        },
+        partnerProfile?.expoPushToken,
+        myName
+      );
       setEventTitle('');
       setEventNotes('');
       setEventModalOpen(false);

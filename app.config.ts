@@ -1,11 +1,27 @@
 import { ConfigContext, ExpoConfig } from 'expo/config';
 
+const nodeFs = require('fs') as { existsSync: (targetPath: string) => boolean };
+const nodePath = require('path') as {
+  resolve: (...segments: string[]) => string;
+};
+
 export default ({ config }: ConfigContext): ExpoConfig => {
   const googleMapsApiKey =
     process.env.EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY ?? '';
   const easProjectId =
     process.env.EXPO_PUBLIC_EAS_PROJECT_ID ||
     '215b4180-4fb4-4026-b834-27a63f5e7880';
+
+  const envGoogleServicesFile = process.env.GOOGLE_SERVICES_JSON;
+  const localGoogleServicesPath = nodePath.resolve(
+    process.cwd(),
+    'google-services.json'
+  );
+  const googleServicesFile = envGoogleServicesFile
+    ? envGoogleServicesFile
+    : nodeFs.existsSync(localGoogleServicesPath)
+      ? './google-services.json'
+      : undefined;
 
   return {
     ...config,
@@ -23,8 +39,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     android: {
       package: 'com.berdua.coupleapp',
-      versionCode: 5,
+      versionCode: 6,
       softwareKeyboardLayoutMode: 'resize',
+      ...(googleServicesFile ? { googleServicesFile } : {}),
       adaptiveIcon: {
         backgroundColor: '#E85D75',
         foregroundImage: './assets/android-icon-foreground.png',
@@ -77,6 +94,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         'expo-notifications',
         {
           color: '#E85D75',
+          defaultChannel: 'berdua-default',
         },
       ],
       [

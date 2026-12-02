@@ -7,6 +7,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -25,7 +26,11 @@ import {
   startForegroundTracking,
   subscribeToCoupleLocations,
 } from '../services/locationService';
-import { registerForPushNotificationsAsync } from '../services/notificationService';
+import {
+  PushPermissionStatus,
+  registerForPushNotificationsDetailedAsync,
+  subscribeToCoupleRealtimeNotifications,
+} from '../services/notificationService';
 import { CoupleDoc, PartnerLocation, UserProfile } from '../types';
 
 function getSkipPairingKey(uid: string): string {
@@ -44,6 +49,9 @@ interface AuthContextValue {
   skipPairing: () => void;
   openPairingScreen: () => void;
   refreshProfile: () => Promise<void>;
+  pushPermissionStatus: PushPermissionStatus;
+  pushRegistrationError: string | null;
+  retryPushRegistration: () => Promise<boolean>;
   isSupabaseConfigured: boolean;
   isGoogleMapsConfigured: boolean;
 }
@@ -64,6 +72,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profileReady, setProfileReady] = useState(false);
   const [skipReady, setSkipReady] = useState(false);
   const [hasSkippedPairing, setHasSkippedPairing] = useState(false);
+  const [pushPermissionStatus, setPushPermissionStatus] =
+    useState<PushPermissionStatus>('undetermined');
+  const [pushRegistrationError, setPushRegistrationError] = useState<
+    string | null
+  >(null);
 
   // 1. Pantau status autentikasi Supabase
   useEffect(() => {
@@ -174,23 +187,60 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [authUid]);
 
-  // 3. Daftarkan Expo Push Token saat login
+  // 3. Daftarkan Expo Push Token saat login & sediakan muat ulang manual
+  const currentPushTokenRef = useRef<string | null>(null);
+  currentPushTokenRef.current = userProfile?.expoPushToken ?? null;
+
+  const syncPushRegistration = useCallback(async (): Promise<boolean> => {
+    if (!authUid || !isSupabaseConfigured) {
+      return false;
+    }
+    const result = await registerForPushNotificationsDetailedAsync();
+    setPushPermissionStatus(result.permissionStatus);
+    setPushRegistrationError(result.errorMessage);
+
+    if (result.token) {
+      await savePushToken(authUid, result.token).catch(() => {});
+      if (currentPushTokenRef.current !== result.token) {
+        const latest = await fetchUserProfile(authUid).catch(() => null);
+        if (latest) {
+          setUserProfile(latest);
+        }
+      }
+      return true;
+    }
+
+    return false;
+  }, [authUid]);
+
   useEffect(() => {
     if (!authUid || !isSupabaseConfigured) {
+      setPushPermissionStatus('undetermined');
+      setPushRegistrationError(null);
       return;
     }
 
     let cancelled = false;
-    registerForPushNotificationsAsync().then((token) => {
-      if (!cancelled && token) {
-        savePushToken(authUid, token).catch(() => {});
+    registerForPushNotificationsDetailedAsync().then((result) => {
+      if (cancelled) return;
+      setPushPermissionStatus(result.permissionStatus);
+      setPushRegistrationError(result.errorMessage);
+      if (result.token) {
+        savePushToken(authUid, result.token)
+          .then(() => {
+            if (!cancelled && currentPushTokenRef.current !== result.token) {
+              return refreshProfile();
+            }
+            return undefined;
+          })
+          .catch(() => {});
       }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [authUid]);
+  }, [authUid, refreshProfile]);
 
   // 4. Pantau data couple, profil pasangan, dan lokasi real-time
   const coupleId = userProfile?.coupleId ?? null;
@@ -255,6 +305,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [authUid, coupleId, sharingEnabled]);
 
+  // 6. Listener notifikasi lokal realtime untuk pesan, mood, pertanyaan harian, catatan, bucket, kalender, & kangen
+  const partnerNameRef = useRef('Pasanganmu');
+  const hasRemotePushTokenRef = useRef(false);
+  partnerNameRef.current = partnerProfile?.displayName ?? 'Pasanganmu';
+  hasRemotePushTokenRef.current = Boolean(userProfile?.expoPushToken);
+
+  useEffect(() => {
+    if (!authUid || !coupleId || !isSupabaseConfigured) {
+      return;
+    }
+
+    return subscribeToCoupleRealtimeNotifications({
+      coupleId,
+      myUid: authUid,
+      getPartnerName: () => partnerNameRef.current,
+      hasRemotePushToken: () => hasRemotePushTokenRef.current,
+    });
+  }, [authUid, coupleId]);
+
   const value = useMemo<AuthContextValue>(() => {
     const myLocation = authUid ? (locations[authUid] ?? null) : null;
     const partnerLocation = partnerId ? (locations[partnerId] ?? null) : null;
@@ -271,6 +340,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       skipPairing,
       openPairingScreen,
       refreshProfile,
+      pushPermissionStatus,
+      pushRegistrationError,
+      retryPushRegistration: syncPushRegistration,
       isSupabaseConfigured,
       isGoogleMapsConfigured,
     };
@@ -289,6 +361,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     skipPairing,
     openPairingScreen,
     refreshProfile,
+    pushPermissionStatus,
+    pushRegistrationError,
+    syncPushRegistration,
   ]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -92,7 +92,31 @@ npx expo run:android
 
 ---
 
-## 5. Verifikasi Pengembangan
+## 5. Persiapan Push Notification Android (FCM v1 — 100% Gratis)
+
+Supaya notifikasi tetap masuk dan berbunyi walau aplikasi **Berdua** ditutup total (*killed*) atau layar HP mati:
+
+1. Buka [Firebase Console](https://console.firebase.google.com/) (paket **Spark / Gratis**, **tidak** butuh kartu kredit/Blaze Plan).
+2. Buat atau pilih proyek Firebase, lalu klik **Add app → Android** dengan package name **`com.berdua.coupleapp`**.
+3. Unduh file **`google-services.json`** dan simpan di folder root proyek ini (`android/google-services.json` sejajar dengan `app.config.ts`).
+   - `app.config.ts` otomatis mendeteksi `./google-services.json` jika file tersebut tersedia.
+4. Untuk mengunggah kunci server FCM v1 ke EAS:
+   - Di Firebase Console → **Project Settings → Service accounts → Generate new private key** (simpan file JSON tersebut — sudah otomatis diabaikan oleh `.gitignore`).
+   - Jalankan di terminal:
+     ```bash
+     npx eas-cli@latest credentials -p android
+     ```
+   - Pilih profile **preview** (atau **production**) → **Push Notifications (FCM V1): Manage your FCM V1 service account key** → unggah file Service Account JSON tadi.
+5. Build ulang APK:
+   ```bash
+   npm run build:apk
+   ```
+
+> **Catatan:** Selama aplikasi aktif atau berada di background, notifikasi lokal dari **Supabase Realtime** tetap aktif secara otomatis walaupun FCM belum dipasang.
+
+---
+
+## 6. Verifikasi Pengembangan
 
 ```bash
 npx tsc --noEmit

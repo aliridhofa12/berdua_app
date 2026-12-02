@@ -1,9 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import React from 'react';
+import * as Notifications from 'expo-notifications';
+import React, { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../context/AuthContext';
+import {
+  flushPendingNotificationNavigation,
+  navigateToNotificationScreen,
+} from './navigationRef';
 import { LoginScreen } from '../screens/auth/LoginScreen';
 import { RegisterScreen } from '../screens/auth/RegisterScreen';
 import { ChatScreen } from '../screens/chat/ChatScreen';
@@ -28,6 +33,34 @@ function AuthNavigator() {
 }
 
 function MainTabNavigator() {
+  useEffect(() => {
+    flushPendingNotificationNavigation();
+
+    try {
+      const initialResponse = Notifications.getLastNotificationResponse();
+      const initialScreen =
+        initialResponse?.notification.request.content.data?.screen;
+      if (initialScreen) {
+        navigateToNotificationScreen(initialScreen);
+        Notifications.clearLastNotificationResponse();
+      }
+    } catch {
+      // Abaikan jika getLastNotificationResponse tidak tersedia di runtime saat ini
+    }
+
+    const subscription = Notifications.addNotificationResponseReceivedListener(
+      (response) => {
+        navigateToNotificationScreen(
+          response.notification.request.content.data?.screen
+        );
+      }
+    );
+
+    return () => {
+      subscription.remove();
+    };
+  }, []);
+
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({

@@ -28,7 +28,7 @@ import {
   subscribeToDailyAnswer,
   subscribeToMoods,
 } from '../../services/moodAndQuestionService';
-import { sendExpoPushNotification } from '../../services/notificationService';
+import { sendMissYouNotification } from '../../services/notificationService';
 import { subscribeToEvents } from '../../services/sharedService';
 import { colors, radii, spacing } from '../../theme/theme';
 import {
@@ -169,7 +169,9 @@ export function HomeScreen() {
         todayKey,
         todayQuestion,
         uid,
-        answerInput
+        answerInput,
+        partnerProfile?.expoPushToken,
+        userProfile?.displayName
       );
       setAnswerInput('');
     } finally {
@@ -178,17 +180,17 @@ export function HomeScreen() {
   };
 
   const handleSendMissYou = async () => {
-    if (!coupleId) {
+    if (!coupleId || !uid) {
       promptPairAlert('Kirim Kangen');
       return;
     }
     setSendingMissYou(true);
     try {
-      await sendExpoPushNotification(
-        partnerProfile?.expoPushToken,
-        `Kangen dari ${userProfile?.displayName ?? 'Pasanganmu'} ❤️`,
-        'Pasanganmu baru saja mengirim sinyal kangen buatmu!',
-        { screen: 'Beranda' }
+      await sendMissYouNotification(
+        coupleId,
+        uid,
+        userProfile?.displayName ?? 'Pasanganmu',
+        partnerProfile?.expoPushToken
       );
       Alert.alert(
         'Terkirim ❤️',

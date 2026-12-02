@@ -29,6 +29,7 @@ import {
   isBackgroundTrackingActive,
   setLocationSharingEnabled,
 } from '../../services/locationService';
+import { presentLocalNotificationAsync } from '../../services/notificationService';
 import { colors, radii, spacing } from '../../theme/theme';
 import {
   calculateDaysTogether,
@@ -45,6 +46,8 @@ export function ProfileScreen() {
     couple,
     openPairingScreen,
     refreshProfile,
+    pushPermissionStatus,
+    retryPushRegistration,
   } = useAuth();
   const [bgActive, setBgActive] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
@@ -54,6 +57,7 @@ export function ProfileScreen() {
   );
   const [savingAnniv, setSavingAnniv] = useState(false);
   const [unpairing, setUnpairing] = useState(false);
+  const [retryingPush, setRetryingPush] = useState(false);
 
   const uid = authUser?.id ?? '';
   const coupleId = couple?.id ?? '';
@@ -125,6 +129,40 @@ export function ProfileScreen() {
     await Share.share({
       message: `Yuk gabung di aplikasi Berdua! Masukkan kode undangan pasanganku: ${userProfile.inviteCode}`,
     });
+  };
+
+  const handleTestNotification = async () => {
+    const sent = await presentLocalNotificationAsync(
+      'Tes Notifikasi Berdua ❤️',
+      'Notifikasi realtime dan suara sudah aktif di HP-mu!',
+      { screen: 'Beranda' }
+    );
+    if (!sent) {
+      Alert.alert(
+        'Izin Notifikasi Diperlukan',
+        'Aktifkan izin notifikasi untuk aplikasi Berdua di Pengaturan HP-mu agar pesan dan notif bisa tampil.'
+      );
+    }
+  };
+
+  const handleRetryPush = async () => {
+    setRetryingPush(true);
+    try {
+      const ok = await retryPushRegistration();
+      if (ok) {
+        Alert.alert(
+          'Berhasil',
+          'Push notification FCM sudah aktif dan siap menerima pesan meski aplikasi ditutup.'
+        );
+      } else {
+        Alert.alert(
+          'Push FCM Belum Aktif',
+          'Notifikasi realtime tetap jalan saat aplikasi terbuka/background. Agar tetap masuk saat aplikasi ditutup total, pastikan izin notifikasi aktif dan APK sudah terhubung dengan FCM (google-services.json).'
+        );
+      }
+    } finally {
+      setRetryingPush(false);
+    }
   };
 
   const handleLogout = () => {
@@ -311,10 +349,50 @@ export function ProfileScreen() {
           )}
 
           <View style={styles.rowBetween}>
-            <Text style={styles.rowTitle}>Push Notification</Text>
-            <Text style={styles.statusTag}>
-              {userProfile?.expoPushToken ? 'Siap' : 'Terbatas (Perlu Dev Build)'}
+            <View style={styles.rowTextWrap}>
+              <Text style={styles.rowTitle}>Notifikasi</Text>
+              <Text style={styles.rowSub}>
+                {userProfile?.expoPushToken
+                  ? 'Push & notifikasi realtime aktif meski aplikasi ditutup'
+                  : pushPermissionStatus === 'denied'
+                    ? 'Izin notifikasi ditolak di pengaturan perangkat'
+                    : 'Notifikasi realtime aktif saat aplikasi berjalan (butuh FCM untuk saat app ditutup)'}
+              </Text>
+            </View>
+            <Text
+              style={[
+                styles.statusTag,
+                userProfile?.expoPushToken
+                  ? styles.statusReady
+                  : pushPermissionStatus === 'denied'
+                    ? styles.statusDenied
+                    : undefined,
+              ]}
+            >
+              {userProfile?.expoPushToken
+                ? 'Aktif (Push + Realtime)'
+                : pushPermissionStatus === 'denied'
+                  ? 'Izin Ditolak'
+                  : 'Realtime Lokal (Butuh FCM)'}
             </Text>
+          </View>
+
+          <View style={styles.notifBtnRow}>
+            <PrimaryButton
+              title="Tes Notifikasi"
+              variant="outline"
+              onPress={handleTestNotification}
+              style={styles.modalBtn}
+            />
+            {!userProfile?.expoPushToken && (
+              <PrimaryButton
+                title="Muat Ulang Token"
+                variant="secondary"
+                onPress={handleRetryPush}
+                loading={retryingPush}
+                style={styles.modalBtn}
+              />
+            )}
           </View>
         </Card>
 
@@ -589,5 +667,16 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.primary,
     marginTop: 2,
+  },
+  statusReady: {
+    color: colors.success,
+  },
+  statusDenied: {
+    color: colors.danger,
+  },
+  notifBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: spacing.md,
   },
 });

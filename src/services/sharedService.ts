@@ -5,6 +5,7 @@ import {
   ImportantEvent,
   SharedNote,
 } from '../types';
+import { sendExpoPushNotification } from './notificationService';
 
 interface NoteRow {
   id: string;
@@ -101,7 +102,8 @@ export function subscribeToNotes(
 
 export async function createNote(
   coupleId: string,
-  payload: Omit<SharedNote, 'id' | 'createdAt' | 'updatedAt'>
+  payload: Omit<SharedNote, 'id' | 'createdAt' | 'updatedAt'>,
+  partnerPushToken?: string | null
 ): Promise<void> {
   const now = Date.now();
   const { error } = await supabase.from('notes').insert({
@@ -116,6 +118,13 @@ export async function createNote(
   });
 
   if (error) throw error;
+
+  await sendExpoPushNotification(
+    partnerPushToken,
+    `Catatan Baru dari ${payload.authorName || 'Pasanganmu'} 📝`,
+    payload.title || 'Menambahkan catatan bareng baru',
+    { screen: 'Bareng', eventKey: `note:${payload.authorId}:${now}` }
+  );
 }
 
 export async function updateNote(
@@ -213,19 +222,32 @@ export async function addBucketItem(
   coupleId: string,
   title: string,
   category: BucketCategory,
-  createdBy: string
+  createdBy: string,
+  partnerPushToken?: string | null,
+  senderName?: string
 ): Promise<void> {
+  const cleanTitle = title.trim();
+  const createdAt = Date.now();
   const { error } = await supabase.from('bucket_items').insert({
     couple_id: coupleId,
-    title: title.trim(),
+    title: cleanTitle,
     category,
     completed: false,
     completed_at: null,
     created_by: createdBy,
-    created_at: Date.now(),
+    created_at: createdAt,
   });
 
   if (error) throw error;
+
+  await sendExpoPushNotification(
+    partnerPushToken,
+    'Bucket List Baru ✨',
+    cleanTitle
+      ? `${senderName || 'Pasanganmu'} menambahkan "${cleanTitle}"`
+      : `${senderName || 'Pasanganmu'} menambahkan rencana baru`,
+    { screen: 'Bareng', eventKey: `bucket:${createdBy}:${createdAt}` }
+  );
 }
 
 export async function toggleBucketItem(
@@ -318,8 +340,11 @@ export function subscribeToEvents(
 
 export async function addEvent(
   coupleId: string,
-  payload: Omit<ImportantEvent, 'id' | 'createdAt'>
+  payload: Omit<ImportantEvent, 'id' | 'createdAt'>,
+  partnerPushToken?: string | null,
+  senderName?: string
 ): Promise<void> {
+  const createdAt = Date.now();
   const { error } = await supabase.from('events').insert({
     couple_id: coupleId,
     title: payload.title,
@@ -327,10 +352,19 @@ export async function addEvent(
     recurring_yearly: payload.recurringYearly,
     notes: payload.notes,
     created_by: payload.createdBy,
-    created_at: Date.now(),
+    created_at: createdAt,
   });
 
   if (error) throw error;
+
+  await sendExpoPushNotification(
+    partnerPushToken,
+    'Tanggal Penting Baru 📅',
+    payload.title
+      ? `${senderName || 'Pasanganmu'} menambahkan "${payload.title}"`
+      : `${senderName || 'Pasanganmu'} menambahkan tanggal penting baru`,
+    { screen: 'Bareng', eventKey: `event:${payload.createdBy}:${createdAt}` }
+  );
 }
 
 export async function deleteEvent(
