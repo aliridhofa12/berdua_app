@@ -2,7 +2,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Battery from 'expo-battery';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
-import { createUniqueChannelName, supabase } from '../config/supabase';
+import { AppState } from 'react-native';
+import {
+  createUniqueChannelName,
+  ensureFreshSupabaseSession,
+  supabase,
+} from '../config/supabase';
 import { LocationHistoryPoint, PartnerLocation } from '../types';
 import {
   HISTORY_MIN_DISTANCE_METERS,
@@ -16,8 +21,30 @@ export const BACKGROUND_LOCATION_TASK = 'BERDUA_BACKGROUND_LOCATION_TASK';
 const BG_UID_KEY = '@berdua/bg_uid';
 const BG_COUPLE_ID_KEY = '@berdua/bg_coupleId';
 const BG_SHARING_KEY = '@berdua/bg_sharing';
+const BG_DESIRED_KEY = '@berdua/bg_desired';
+const BG_CONFIG_VERSION_KEY = '@berdua/bg_config_version';
+const BG_CONFIG_VERSION = '2';
 const LAST_ACCEPTED_LOC_KEY = '@berdua/last_accepted_loc';
 const LAST_HISTORY_LOC_KEY = '@berdua/last_history_loc';
+const LAST_HEARTBEAT_SENT_KEY = '@berdua/last_heartbeat_sent_at';
+const HEARTBEAT_INTERVAL_MS = 120_000;
+
+function isAuthOrJwtError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = String(error.code ?? '').toUpperCase();
+  const msg = String(error.message ?? '').toLowerCase();
+  return (
+    code === 'PGRST301' ||
+    code === '42501' ||
+    code === '401' ||
+    msg.includes('jwt') ||
+    msg.includes('expired') ||
+    msg.includes('invalid claim') ||
+    msg.includes('401')
+  );
+}
 
 interface BackgroundTaskLocationData {
   locations?: Location.LocationObject[];
@@ -131,9 +158,12 @@ export async function publishLocation(
     speed?: number | null;
     heading?: number | null;
   },
-  options?: { force?: boolean }
+  options?: { force?: boolean; recordedAt?: number }
 ): Promise<{ latitude: number; longitude: number; speedKmh: number } | null> {
-  const now = Date.now();
+  const now =
+    options?.recordedAt && Number.isFinite(options.recordedAt)
+      ? options.recordedAt
+      : Date.now();
   const prev = await readStoredSample(LAST_ACCEPTED_LOC_KEY);
   const nextSample: LocationFixSample = {
     latitude: coords.latitude,
@@ -148,34 +178,69 @@ export async function publishLocation(
     return null;
   }
 
+  // Jika hanya heartbeat (user diam / drift GPS), pertahankan koordinat lama agar marker tidak loncat
+  const isHeartbeat =
+    evaluation.action === 'heartbeat_only' && !options?.force && prev !== null;
+
+  if (isHeartbeat) {
+    try {
+      const rawLastHeartbeat = await AsyncStorage.getItem(
+        LAST_HEARTBEAT_SENT_KEY
+      );
+      const lastHeartbeat = rawLastHeartbeat ? Number(rawLastHeartbeat) : 0;
+      if (
+        Number.isFinite(lastHeartbeat) &&
+        lastHeartbeat > 0 &&
+        now - lastHeartbeat < HEARTBEAT_INTERVAL_MS
+      ) {
+        return null;
+      }
+    } catch {
+      // Lanjutkan pengiriman heartbeat bila pembacaan cache gagal
+    }
+  }
+
+  await ensureFreshSupabaseSession();
+
   const { batteryLevel, isCharging } = await getBatteryInfo();
 
-  // Jika hanya heartbeat (user diam / drift GPS), pertahankan koordinat lama agar marker tidak loncat
-  const isHeartbeat = evaluation.action === 'heartbeat_only' && !options?.force && prev !== null;
   const latToSave = isHeartbeat && prev ? prev.latitude : coords.latitude;
   const lonToSave = isHeartbeat && prev ? prev.longitude : coords.longitude;
   const speedKmhToSave = isHeartbeat ? 0 : evaluation.speedKmh;
 
-  const { error } = await supabase.from('locations').upsert(
-    {
-      couple_id: coupleId,
-      uid,
-      latitude: latToSave,
-      longitude: lonToSave,
-      accuracy: coords.accuracy ?? null,
-      speed: speedKmhToSave,
-      heading: coords.heading ?? null,
-      battery_level: batteryLevel,
-      is_charging: isCharging,
-      is_sharing: true,
-      updated_at: now,
-    },
-    { onConflict: 'couple_id,uid' }
-  );
+  const locationPayload = {
+    couple_id: coupleId,
+    uid,
+    latitude: latToSave,
+    longitude: lonToSave,
+    accuracy: coords.accuracy ?? null,
+    speed: speedKmhToSave,
+    heading: coords.heading ?? null,
+    battery_level: batteryLevel,
+    is_charging: isCharging,
+    is_sharing: true,
+    updated_at: now,
+  };
+
+  let { error } = await supabase
+    .from('locations')
+    .upsert(locationPayload, { onConflict: 'couple_id,uid' });
+
+  if (error && isAuthOrJwtError(error)) {
+    await supabase.auth.refreshSession().catch(() => {});
+    const retryRes = await supabase
+      .from('locations')
+      .upsert(locationPayload, { onConflict: 'couple_id,uid' });
+    error = retryRes.error;
+  }
 
   if (error) {
     throw error;
   }
+
+  await AsyncStorage.setItem(LAST_HEARTBEAT_SENT_KEY, String(now)).catch(
+    () => {}
+  );
 
   if (!isHeartbeat) {
     await AsyncStorage.setItem(LAST_ACCEPTED_LOC_KEY, JSON.stringify(nextSample)).catch(
@@ -193,7 +258,7 @@ export async function publishLocation(
       : 0;
 
     if (!lastHistory || movedSinceHistory >= HISTORY_MIN_DISTANCE_METERS) {
-      const { error: historyErr } = await supabase.from('location_history').insert({
+      const historyPayload = {
         couple_id: coupleId,
         uid,
         latitude: latToSave,
@@ -202,7 +267,19 @@ export async function publishLocation(
         speed_kmh: speedKmhToSave,
         distance_meters: Math.round(movedSinceHistory),
         recorded_at: now,
-      });
+      };
+
+      let { error: historyErr } = await supabase
+        .from('location_history')
+        .insert(historyPayload);
+
+      if (historyErr && isAuthOrJwtError(historyErr)) {
+        await supabase.auth.refreshSession().catch(() => {});
+        const retryHistoryRes = await supabase
+          .from('location_history')
+          .insert(historyPayload);
+        historyErr = retryHistoryRes.error;
+      }
 
       if (!historyErr) {
         await AsyncStorage.setItem(
@@ -239,14 +316,26 @@ try {
           return;
         }
 
-        const latest = data.locations[data.locations.length - 1];
-        await publishLocation(coupleId, uid, {
-          latitude: latest.coords.latitude,
-          longitude: latest.coords.longitude,
-          accuracy: latest.coords.accuracy,
-          speed: latest.coords.speed,
-          heading: latest.coords.heading,
-        });
+        await ensureFreshSupabaseSession();
+
+        const sortedLocations = [...data.locations].sort(
+          (a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0)
+        );
+
+        for (const loc of sortedLocations) {
+          await publishLocation(
+            coupleId,
+            uid,
+            {
+              latitude: loc.coords.latitude,
+              longitude: loc.coords.longitude,
+              accuracy: loc.coords.accuracy,
+              speed: loc.coords.speed,
+              heading: loc.coords.heading,
+            },
+            { recordedAt: loc.timestamp || Date.now() }
+          );
+        }
       } catch {
         // Hindari crash di background worker jika jaringan sementara terputus
       }
@@ -273,8 +362,11 @@ export async function clearBackgroundTrackingContext(): Promise<void> {
     BG_UID_KEY,
     BG_COUPLE_ID_KEY,
     BG_SHARING_KEY,
+    BG_DESIRED_KEY,
+    BG_CONFIG_VERSION_KEY,
     LAST_ACCEPTED_LOC_KEY,
     LAST_HISTORY_LOC_KEY,
+    LAST_HEARTBEAT_SENT_KEY,
   ]);
 }
 
@@ -320,8 +412,22 @@ export function subscribeToCoupleLocations(
     )
     .subscribe();
 
+  const appStateSub = AppState.addEventListener('change', (state) => {
+    if (state === 'active') {
+      fetchLatest();
+    }
+  });
+
+  const pollTimer = setInterval(() => {
+    if (AppState.currentState === 'active') {
+      fetchLatest();
+    }
+  }, 30_000);
+
   return () => {
     active = false;
+    appStateSub.remove();
+    clearInterval(pollTimer);
     supabase.removeChannel(channel);
   };
 }
@@ -437,7 +543,8 @@ export async function startForegroundTracking(
 
 export async function startBackgroundTracking(
   coupleId: string,
-  uid: string
+  uid: string,
+  options?: { forceRestart?: boolean }
 ): Promise<{ ok: boolean; reason?: string }> {
   try {
     const fg = await Location.requestForegroundPermissionsAsync();
@@ -456,24 +563,44 @@ export async function startBackgroundTracking(
 
     await saveBackgroundTrackingContext(uid, coupleId, true);
 
-    const alreadyStarted = await Location.hasStartedLocationUpdatesAsync(
+    const [alreadyStarted, storedVersion] = await Promise.all([
+      Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK),
+      AsyncStorage.getItem(BG_CONFIG_VERSION_KEY),
+    ]);
+
+    if (
+      alreadyStarted &&
+      (options?.forceRestart || storedVersion !== BG_CONFIG_VERSION)
+    ) {
+      await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
+    }
+
+    const activeNow = await Location.hasStartedLocationUpdatesAsync(
       BACKGROUND_LOCATION_TASK
     );
-    if (!alreadyStarted) {
+    if (!activeNow) {
       await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
         accuracy: Location.Accuracy.High,
-        timeInterval: 30000,
-        distanceInterval: 25,
-        deferredUpdatesInterval: 30000,
+        timeInterval: 20000,
+        distanceInterval: 0,
+        deferredUpdatesInterval: 0,
+        deferredUpdatesDistance: 0,
+        pausesUpdatesAutomatically: false,
         showsBackgroundLocationIndicator: true,
         foregroundService: {
           notificationTitle: 'Berdua aktif berbagi lokasi',
           notificationBody:
-            'Pasanganmu dapat melihat lokasi terkinimu secara aman.',
+            'Lokasi & baterai terus diperbarui secara aman untuk pasanganmu.',
           notificationColor: '#E85D75',
+          killServiceOnDestroy: false,
         },
       });
     }
+
+    await AsyncStorage.multiSet([
+      [BG_DESIRED_KEY, 'true'],
+      [BG_CONFIG_VERSION_KEY, BG_CONFIG_VERSION],
+    ]);
 
     return { ok: true };
   } catch {
@@ -485,8 +612,13 @@ export async function startBackgroundTracking(
   }
 }
 
-export async function stopBackgroundTracking(): Promise<void> {
+export async function stopBackgroundTracking(
+  markDisabled: boolean = true
+): Promise<void> {
   try {
+    if (markDisabled) {
+      await AsyncStorage.setItem(BG_DESIRED_KEY, 'false').catch(() => {});
+    }
     const started = await Location.hasStartedLocationUpdatesAsync(
       BACKGROUND_LOCATION_TASK
     );
@@ -495,6 +627,44 @@ export async function stopBackgroundTracking(): Promise<void> {
     }
   } catch {
     // Abaikan jika TaskManager belum aktif di Expo Go
+  }
+}
+
+export async function ensureBackgroundTrackingRunning(
+  coupleId: string,
+  uid: string
+): Promise<boolean> {
+  try {
+    const [desired, sharing, storedVersion] = await Promise.all([
+      AsyncStorage.getItem(BG_DESIRED_KEY),
+      AsyncStorage.getItem(BG_SHARING_KEY),
+      AsyncStorage.getItem(BG_CONFIG_VERSION_KEY),
+    ]);
+
+    if (desired !== 'true' || sharing === 'false') {
+      return await isBackgroundTrackingActive();
+    }
+
+    const [fg, bg] = await Promise.all([
+      Location.getForegroundPermissionsAsync(),
+      Location.getBackgroundPermissionsAsync(),
+    ]);
+
+    if (fg.status !== 'granted' || bg.status !== 'granted') {
+      return false;
+    }
+
+    const active = await isBackgroundTrackingActive();
+    if (!active || storedVersion !== BG_CONFIG_VERSION) {
+      const res = await startBackgroundTracking(coupleId, uid, {
+        forceRestart: true,
+      });
+      return res.ok;
+    }
+
+    return true;
+  } catch {
+    return false;
   }
 }
 

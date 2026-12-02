@@ -10,6 +10,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { AppState } from 'react-native';
 import {
   isGoogleMapsConfigured,
   isSupabaseConfigured,
@@ -22,6 +23,7 @@ import {
   subscribeToUser,
 } from '../services/coupleService';
 import {
+  ensureBackgroundTrackingRunning,
   saveBackgroundTrackingContext,
   startForegroundTracking,
   subscribeToCoupleLocations,
@@ -299,8 +301,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {});
 
+    ensureBackgroundTrackingRunning(coupleId, authUid).catch(() => {});
+
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        ensureBackgroundTrackingRunning(coupleId, authUid).catch(() => {});
+      }
+    });
+
     return () => {
       active = false;
+      appStateSub.remove();
       subscription?.remove();
     };
   }, [authUid, coupleId, sharingEnabled]);

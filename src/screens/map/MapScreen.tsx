@@ -4,6 +4,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
+  Linking,
   Platform,
   StyleSheet,
   Switch,
@@ -84,6 +86,7 @@ export function MapScreen() {
     longitude: number;
     updatedAt: number;
   } | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   const uid = authUser?.id ?? '';
   const coupleId = couple?.id ?? '';
@@ -100,6 +103,21 @@ export function MapScreen() {
 
   useEffect(() => {
     isBackgroundTrackingActive().then(setBgTrackingEnabled);
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        setNowTick(Date.now());
+        isBackgroundTrackingActive().then(setBgTrackingEnabled);
+      }
+    });
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') {
+        setNowTick(Date.now());
+      }
+    }, 30_000);
+    return () => {
+      appStateSub.remove();
+      clearInterval(timer);
+    };
   }, []);
 
   // Jika belum terhubung pasangan, tetap ambil lokasi GPS lokal untuk pratinjau peta
@@ -271,6 +289,22 @@ export function MapScreen() {
       return;
     }
     setBgTrackingEnabled(true);
+  };
+
+  const handleOpenBatterySettings = () => {
+    Alert.alert(
+      'Agar Live Tracking Selalu Aktif',
+      'Android sering menghentikan app di background untuk menghemat baterai. Pastikan di pengaturan aplikasi Berdua:\n\n1. Izin Lokasi → "Izinkan sepanjang waktu"\n2. Baterai → "Tidak dibatasi"\n3. (Xiaomi/Oppo/Vivo/Realme) Aktifkan "Mulai Otomatis / Autostart"',
+      [
+        { text: 'Nanti', style: 'cancel' },
+        {
+          text: 'Buka Pengaturan App',
+          onPress: () => {
+            Linking.openSettings().catch(() => {});
+          },
+        },
+      ]
+    );
   };
 
   const handleShowTripRoute = async (
@@ -617,7 +651,8 @@ export function MapScreen() {
                   <Text style={styles.partnerMeta}>
                     {partnerLocation
                       ? `${formatRelativeTime(
-                          partnerLocation.updatedAt
+                          partnerLocation.updatedAt,
+                          nowTick
                         )} • ${formatSpeedKmh(partnerLocation.speed)}`
                       : 'Belum ada data lokasi'}
                   </Text>
@@ -704,7 +739,9 @@ export function MapScreen() {
                 <View style={styles.switchLabelWrap}>
                   <Text style={styles.switchTitle}>Tracking di Background</Text>
                   <Text style={styles.switchSub}>
-                    Perlu Dev Build / APK agar tetap aktif saat aplikasi ditutup
+                    {bgTrackingEnabled
+                      ? 'Aktif terus saat layar mati. Pastikan baterai HP tidak dibatasi.'
+                      : 'Aktifkan agar lokasi & baterai tetap ter-update saat app ditutup'}
                   </Text>
                 </View>
                 <Switch
@@ -714,6 +751,28 @@ export function MapScreen() {
                   thumbColor={bgTrackingEnabled ? colors.secondary : '#F4F3F4'}
                 />
               </View>
+
+              {Platform.OS === 'android' && (
+                <TouchableOpacity
+                  onPress={handleOpenBatterySettings}
+                  style={styles.batteryGuideBtn}
+                  activeOpacity={0.75}
+                >
+                  <Ionicons
+                    name="battery-charging-outline"
+                    size={15}
+                    color={colors.secondary}
+                  />
+                  <Text style={styles.batteryGuideText}>
+                    Optimasi Baterai HP (Agar Tidak Mati di Background)
+                  </Text>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={14}
+                    color={colors.secondary}
+                  />
+                </TouchableOpacity>
+              )}
             </>
           )}
         </View>
@@ -948,5 +1007,21 @@ const styles = StyleSheet.create({
     marginTop: 4,
     marginBottom: spacing.md,
     lineHeight: 18,
+  },
+  batteryGuideBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: radii.sm,
+    backgroundColor: colors.secondaryLight,
+  },
+  batteryGuideText: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.secondary,
   },
 });

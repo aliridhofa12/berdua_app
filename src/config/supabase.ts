@@ -64,3 +64,33 @@ try {
 } catch {
   // Hindari error listener di environment non-standar
 }
+
+/**
+ * Memastikan sesi Supabase masih segar sebelum operasi background (misal worker GPS
+ * saat aplikasi ditutup sehingga autoRefreshToken foreground sedang berhenti).
+ */
+export async function ensureFreshSupabaseSession(): Promise<boolean> {
+  if (!isSupabaseConfigured) {
+    return false;
+  }
+
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    const session = data?.session;
+
+    if (error || !session) {
+      const refreshed = await supabase.auth.refreshSession();
+      return Boolean(refreshed.data?.session);
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!session.expires_at || nowSec >= session.expires_at - 180) {
+      const refreshed = await supabase.auth.refreshSession();
+      return Boolean(refreshed.data?.session);
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+}
