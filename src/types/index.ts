@@ -51,6 +51,18 @@ export interface LocationHistoryPoint {
   recordedAt: number;
 }
 
+export interface SavedPlace {
+  id: string;
+  coupleId: string;
+  name: string;
+  emoji: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  createdBy: string;
+  createdAt: number;
+}
+
 export type ChatMessageType = 'text' | 'image';
 
 export interface ChatMessage {

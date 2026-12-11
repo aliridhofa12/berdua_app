@@ -355,6 +355,100 @@ export async function sendMissYouNotification(
 }
 
 /**
+ * Mengirim notifikasi tiba atau berangkat dari Tempat Tersimpan melalui broadcast realtime
+ * sekaligus Expo Push Notification ke HP pasangan.
+ */
+export async function sendPlaceTransitionNotification(
+  coupleId: string,
+  senderId: string,
+  senderName: string,
+  placeName: string,
+  placeEmoji: string,
+  transition: 'enter' | 'exit',
+  partnerPushToken?: string | null
+): Promise<void> {
+  const sentAt = Date.now();
+  const safeSenderName = senderName.trim() || 'Pasanganmu';
+  const safePlace = placeName.trim() || 'Tempat Tersimpan';
+  const emoji = placeEmoji || '📍';
+  const eventKey = `place:${senderId}:${transition}:${safePlace}:${Math.floor(sentAt / 60_000)}`;
+
+  const title =
+    transition === 'enter'
+      ? `${safeSenderName} tiba di ${safePlace} ${emoji}`
+      : `${safeSenderName} berangkat dari ${safePlace} ${emoji}`;
+  const body =
+    transition === 'enter'
+      ? `Pasanganmu baru saja memasuki area ${safePlace}.`
+      : `Pasanganmu baru saja meninggalkan area ${safePlace}.`;
+
+  if (activeSignalChannel && activeSignalCoupleId === coupleId) {
+    try {
+      await activeSignalChannel.send({
+        type: 'broadcast',
+        event: 'place_transition',
+        payload: {
+          senderId,
+          senderName: safeSenderName,
+          placeName: safePlace,
+          placeEmoji: emoji,
+          transition,
+          sentAt,
+        },
+      });
+    } catch {
+      // Abaikan jika broadcast gagal
+    }
+  }
+
+  await sendExpoPushNotification(partnerPushToken, title, body, {
+    screen: 'Peta',
+    eventKey,
+  });
+}
+
+/**
+ * Mengirim notifikasi peringatan baterai lemah (≤ 15%) ke HP pasangan.
+ */
+export async function sendLowBatteryNotification(
+  coupleId: string,
+  senderId: string,
+  senderName: string,
+  batteryLevel: number,
+  partnerPushToken?: string | null
+): Promise<void> {
+  const sentAt = Date.now();
+  const safeSenderName = senderName.trim() || 'Pasanganmu';
+  const roundedLevel = Math.max(1, Math.round(batteryLevel));
+  const eventKey = `lowbat:${senderId}:${Math.floor(sentAt / 600_000)}`;
+
+  const title = `Baterai HP ${safeSenderName} tinggal ${roundedLevel}% 🔋`;
+  const body = `Ingatkan ${safeSenderName} untuk segera charge HP ya!`;
+
+  if (activeSignalChannel && activeSignalCoupleId === coupleId) {
+    try {
+      await activeSignalChannel.send({
+        type: 'broadcast',
+        event: 'low_battery',
+        payload: {
+          senderId,
+          senderName: safeSenderName,
+          batteryLevel: roundedLevel,
+          sentAt,
+        },
+      });
+    } catch {
+      // Abaikan jika broadcast gagal
+    }
+  }
+
+  await sendExpoPushNotification(partnerPushToken, title, body, {
+    screen: 'Peta',
+    eventKey,
+  });
+}
+
+/**
  * Menjalankan listener global Supabase Realtime untuk memunculkan notifikasi lokal
  * atas aktivitas pasangan (chat, mood, pertanyaan harian, catatan, bucket list, kalender, kangen).
  */
@@ -576,6 +670,64 @@ export function subscribeToCoupleRealtimeNotifications(
         {
           screen: 'Beranda',
           eventKey: `kangen:${data.senderId}:${sentAt}`,
+        }
+      );
+    })
+    .on('broadcast', { event: 'place_transition' }, ({ payload }) => {
+      const data = payload as
+        | {
+            senderId?: string;
+            senderName?: string;
+            placeName?: string;
+            placeEmoji?: string;
+            transition?: 'enter' | 'exit';
+            sentAt?: number;
+          }
+        | undefined;
+      if (!data?.senderId || data.senderId === myUid || shouldSkipLocalInBackground()) {
+        return;
+      }
+      const senderName = data.senderName?.trim() || getPartnerName();
+      const placeName = data.placeName?.trim() || 'Tempat Tersimpan';
+      const placeEmoji = data.placeEmoji || '📍';
+      const transition = data.transition === 'exit' ? 'exit' : 'enter';
+      const sentAt = data.sentAt ?? Date.now();
+      const title =
+        transition === 'enter'
+          ? `${senderName} tiba di ${placeName} ${placeEmoji}`
+          : `${senderName} berangkat dari ${placeName} ${placeEmoji}`;
+      const body =
+        transition === 'enter'
+          ? `Pasanganmu baru saja memasuki area ${placeName}.`
+          : `Pasanganmu baru saja meninggalkan area ${placeName}.`;
+
+      void presentLocalNotificationAsync(title, body, {
+        screen: 'Peta',
+        eventKey: `place:${data.senderId}:${transition}:${placeName}:${Math.floor(sentAt / 60_000)}`,
+      });
+    })
+    .on('broadcast', { event: 'low_battery' }, ({ payload }) => {
+      const data = payload as
+        | {
+            senderId?: string;
+            senderName?: string;
+            batteryLevel?: number;
+            sentAt?: number;
+          }
+        | undefined;
+      if (!data?.senderId || data.senderId === myUid || shouldSkipLocalInBackground()) {
+        return;
+      }
+      const senderName = data.senderName?.trim() || getPartnerName();
+      const batteryLevel = data.batteryLevel ?? 15;
+      const sentAt = data.sentAt ?? Date.now();
+
+      void presentLocalNotificationAsync(
+        `Baterai HP ${senderName} tinggal ${batteryLevel}% 🔋`,
+        `Ingatkan ${senderName} untuk segera charge HP ya!`,
+        {
+          screen: 'Peta',
+          eventKey: `lowbat:${data.senderId}:${Math.floor(sentAt / 600_000)}`,
         }
       );
     })

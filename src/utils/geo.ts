@@ -17,6 +17,11 @@ export type LocationEvaluation =
       speedKmh: number;
     }
   | {
+      action: 'stage_jump';
+      distanceMeters: number;
+      speedKmh: number;
+    }
+  | {
       action: 'heartbeat_only';
       distanceMeters: number;
       speedKmh: number;
@@ -53,11 +58,13 @@ export function calculateDistanceMeters(
 }
 
 /**
- * Menyaring noise/drift GPS saat diam dan lonjakan koordinat tidak wajar.
+ * Menyaring noise/drift GPS saat diam, lonjakan Wi-Fi/BTS dengan konfirmasi 2 titik,
+ * dan teleports koordinat yang tidak wajar.
  */
 export function evaluateLocationUpdate(
   prev: LocationFixSample | null,
-  next: LocationFixSample
+  next: LocationFixSample,
+  pendingJump: LocationFixSample | null = null
 ): LocationEvaluation {
   const rawSpeedMs =
     next.speed !== null && Number.isFinite(next.speed) && next.speed >= 0
@@ -82,32 +89,67 @@ export function evaluateLocationUpdate(
   );
   const dtSec = Math.max(1, (next.updatedAt - prev.updatedAt) / 1000);
 
-  // Tolak bacaan dengan akurasi sangat buruk bila fix sebelumnya masih segar & lebih akurat
+  // Tolak bacaan berakurasi rendah (> 50 m) bila fix sebelumnya masih segar & lebih akurat
   if (
     next.accuracy !== null &&
-    next.accuracy > 55 &&
-    next.updatedAt - prev.updatedAt < 180_000 &&
+    next.accuracy > 50 &&
+    next.updatedAt - prev.updatedAt < 300_000 &&
     (prev.accuracy === null || prev.accuracy < next.accuracy)
   ) {
     return { action: 'ignore', distanceMeters, speedKmh: 0 };
   }
 
-  // Tolak lonjakan koordinat mendadak yang tidak masuk akal (> ~270 km/jam tanpa akurasi tinggi)
+  // Tolak lonjakan koordinat mendadak yang tidak masuk akal (> ~198 km/jam tanpa akurasi tinggi)
   if (
-    dtSec < 20 &&
-    distanceMeters / dtSec > 75 &&
-    (next.accuracy === null || next.accuracy > 30)
+    dtSec < 30 &&
+    distanceMeters / dtSec > 55 &&
+    (next.accuracy === null || next.accuracy > 20)
   ) {
     return { action: 'ignore', distanceMeters, speedKmh: 0 };
   }
 
   // Tahan posisi agar tidak loncat-loncat saat diam di dalam ruangan
   const jitterRadius = Math.min(
-    60,
-    Math.max(25, (next.accuracy ?? 20) * 1.15)
+    65,
+    Math.max(25, (next.accuracy ?? 20) * 1.25)
   );
-  if (distanceMeters < jitterRadius && (rawSpeedMs === null || rawSpeedMs < 0.8)) {
+  if (
+    distanceMeters < jitterRadius &&
+    (rawSpeedMs === null || rawSpeedMs < 1.0)
+  ) {
     return { action: 'heartbeat_only', distanceMeters, speedKmh: 0 };
+  }
+
+  // Konfirmasi 2 titik berturut-turut untuk lonjakan mencurigakan akibat lokasi Wi-Fi / BTS
+  const isLowSpeed = rawSpeedMs === null || rawSpeedMs < 1.5;
+  const isNotCrispGps = next.accuracy === null || next.accuracy > 15;
+  const isRecentFix = next.updatedAt - prev.updatedAt < 180_000;
+  const isSuspiciousWifiJump = isLowSpeed && isNotCrispGps && isRecentFix;
+
+  if (isSuspiciousWifiJump) {
+    const hasFreshPending =
+      pendingJump !== null &&
+      next.updatedAt - pendingJump.updatedAt <= 120_000 &&
+      next.updatedAt >= pendingJump.updatedAt;
+
+    if (!hasFreshPending) {
+      return { action: 'stage_jump', distanceMeters, speedKmh: 0 };
+    }
+
+    const distFromPending = calculateDistanceMeters(
+      pendingJump.latitude,
+      pendingJump.longitude,
+      next.latitude,
+      next.longitude
+    );
+    const confirmRadius = Math.min(
+      120,
+      Math.max(55, (next.accuracy ?? 25) * 2.5)
+    );
+
+    if (distFromPending > confirmRadius) {
+      return { action: 'stage_jump', distanceMeters, speedKmh: 0 };
+    }
   }
 
   const speedMs = rawSpeedMs !== null ? rawSpeedMs : distanceMeters / dtSec;

@@ -5,21 +5,31 @@ import {
   ActivityIndicator,
   Alert,
   AppState,
+  KeyboardAvoidingView,
   Linking,
+  Modal,
   Platform,
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import MapView, { Marker, PROVIDER_GOOGLE, Polyline } from 'react-native-maps';
+import MapView, {
+  Circle,
+  Marker,
+  PROVIDER_GOOGLE,
+  Polyline,
+} from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Avatar } from '../../components/Avatar';
 import { PrimaryButton } from '../../components/PrimaryButton';
+import { SavedPlacesModal } from '../../components/SavedPlacesModal';
 import { SetupRequiredBanner } from '../../components/SetupRequiredBanner';
 import { TravelHistoryModal } from '../../components/TravelHistoryModal';
 import { useAuth } from '../../context/AuthContext';
+import { reverseGeocodeArea } from '../../services/geocodingService';
 import {
   isBackgroundTrackingActive,
   refreshCurrentLocationOnce,
@@ -32,8 +42,12 @@ import {
   RoutedPathResult,
   fetchRoadRoute,
 } from '../../services/routingService';
+import {
+  findMatchingSavedPlace,
+  subscribeToSavedPlaces,
+} from '../../services/savedPlacesService';
 import { cardShadow, colors, radii, spacing } from '../../theme/theme';
-import { LocationHistoryPoint } from '../../types';
+import { LocationHistoryPoint, SavedPlace } from '../../types';
 import { formatClockTime } from '../../utils/date';
 import {
   calculateDistanceMeters,
@@ -50,6 +64,30 @@ const DEFAULT_REGION = {
   longitudeDelta: 0.08,
 };
 
+const FAST_MODE_PRESETS = [
+  { minutes: 15, label: '15 mnt' },
+  { minutes: 30, label: '30 mnt' },
+  { minutes: 60, label: '1 jam' },
+  { minutes: 120, label: '2 jam' },
+  { minutes: 240, label: '4 jam' },
+];
+
+function formatRemainingDuration(
+  totalMinutes: number,
+  compact: boolean = false
+): string {
+  const safe = Math.max(1, Math.round(totalMinutes));
+  if (safe >= 60) {
+    const hours = Math.floor(safe / 60);
+    const mins = safe % 60;
+    if (compact) {
+      return mins > 0 ? `${hours}j ${mins}m` : `${hours}j`;
+    }
+    return mins > 0 ? `${hours} jam ${mins} mnt` : `${hours} jam`;
+  }
+  return compact ? `${safe}m` : `${safe} mnt`;
+}
+
 export function MapScreen() {
   const {
     authUser,
@@ -59,6 +97,8 @@ export function MapScreen() {
     myLocation,
     partnerLocation,
     openPairingScreen,
+    fastModeUntil,
+    setFastMode,
     isGoogleMapsConfigured,
   } = useAuth();
 
@@ -68,6 +108,23 @@ export function MapScreen() {
   const [myMarkerTracking, setMyMarkerTracking] = useState(true);
   const [partnerMarkerTracking, setPartnerMarkerTracking] = useState(true);
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const [placesModalOpen, setPlacesModalOpen] = useState(false);
+  const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>([]);
+  const [mapType, setMapType] = useState<'standard' | 'hybrid'>('standard');
+  const [mapCenter, setMapCenter] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
+  const [partnerAreaLabel, setPartnerAreaLabel] = useState<string | null>(null);
+  const [togglingFastMode, setTogglingFastMode] = useState(false);
+  const [fastModeModalOpen, setFastModeModalOpen] = useState(false);
+  const [selectedFastPreset, setSelectedFastPreset] = useState<number | null>(
+    30
+  );
+  const [customFastValue, setCustomFastValue] = useState('');
+  const [customFastUnit, setCustomFastUnit] = useState<'minutes' | 'hours'>(
+    'minutes'
+  );
   const [loadingTripRoute, setLoadingTripRoute] = useState(false);
   const [activeTripRoute, setActiveTripRoute] = useState<{
     coordinates: LatLng[];
@@ -100,6 +157,40 @@ export function MapScreen() {
   useEffect(() => {
     setPartnerMarkerTracking(true);
   }, [partnerProfile?.avatarUrl]);
+
+  useEffect(() => {
+    if (!coupleId) {
+      setSavedPlaces([]);
+      return;
+    }
+    return subscribeToSavedPlaces(coupleId, setSavedPlaces);
+  }, [coupleId]);
+
+  const partnerLat = partnerLocation?.latitude ?? null;
+  const partnerLon = partnerLocation?.longitude ?? null;
+  const partnerSharingFlag = partnerLocation?.isSharing !== false;
+
+  useEffect(() => {
+    if (
+      !coupleId ||
+      partnerLat === null ||
+      partnerLon === null ||
+      !partnerSharingFlag
+    ) {
+      setPartnerAreaLabel(null);
+      return;
+    }
+
+    let cancelled = false;
+    reverseGeocodeArea(partnerLat, partnerLon).then((label) => {
+      if (!cancelled) {
+        setPartnerAreaLabel(label);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [coupleId, partnerLat, partnerLon, partnerSharingFlag]);
 
   useEffect(() => {
     isBackgroundTrackingActive().then(setBgTrackingEnabled);
@@ -148,6 +239,23 @@ export function MapScreen() {
   const partnerIsVisible = Boolean(
     couple && partnerLocation && partnerLocation.isSharing !== false
   );
+
+  const partnerSavedPlace = useMemo(() => {
+    if (!partnerLocation || !partnerIsVisible || savedPlaces.length === 0) {
+      return null;
+    }
+    return findMatchingSavedPlace(
+      partnerLocation.latitude,
+      partnerLocation.longitude,
+      savedPlaces
+    );
+  }, [partnerLocation, partnerIsVisible, savedPlaces]);
+
+  const fastModeMinutesLeft =
+    fastModeUntil > nowTick
+      ? Math.max(1, Math.ceil((fastModeUntil - nowTick) / 60_000))
+      : 0;
+  const isFastModeActive = fastModeMinutesLeft > 0;
 
   const distanceLabel = useMemo(() => {
     if (!effectiveMyLocation || !partnerLocation || !partnerIsVisible) {
@@ -307,6 +415,91 @@ export function MapScreen() {
     );
   };
 
+  const handleOpenGoogleMapsNavigation = async () => {
+    if (!partnerLocation || !partnerIsVisible) return;
+    const lat = partnerLocation.latitude;
+    const lon = partnerLocation.longitude;
+    const url =
+      Platform.OS === 'android'
+        ? `google.navigation:q=${lat},${lon}`
+        : `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`;
+    const fallbackUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`;
+
+    try {
+      const canOpen = await Linking.canOpenURL(url);
+      await Linking.openURL(canOpen ? url : fallbackUrl);
+    } catch {
+      Linking.openURL(fallbackUrl).catch(() => {
+        Alert.alert(
+          'Gagal Membuka Peta',
+          'Pastikan aplikasi Google Maps terpasang di HP-mu.'
+        );
+      });
+    }
+  };
+
+  const handleOpenFastModePicker = () => {
+    if (!coupleId || !uid) return;
+    if (!sharingEnabled) {
+      Alert.alert(
+        'Berbagi Lokasi Nonaktif',
+        'Aktifkan "Bagikan Lokasiku" terlebih dahulu.'
+      );
+      return;
+    }
+    setFastModeModalOpen(true);
+  };
+
+  const handleConfirmFastMode = async () => {
+    if (!coupleId || !uid) return;
+
+    let resolvedMinutes = selectedFastPreset ?? 30;
+    if (customFastValue.trim().length > 0) {
+      const parsed = Number(customFastValue.replace(',', '.').trim());
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        Alert.alert(
+          'Durasi Tidak Valid',
+          'Masukkan angka durasi lebih dari 0.'
+        );
+        return;
+      }
+      resolvedMinutes =
+        customFastUnit === 'hours' ? Math.round(parsed * 60) : Math.round(parsed);
+      if (resolvedMinutes < 1 || resolvedMinutes > 720) {
+        Alert.alert(
+          'Batas Durasi',
+          'Pilih durasi antara 1 menit hingga 12 jam (720 menit).'
+        );
+        return;
+      }
+    }
+
+    setTogglingFastMode(true);
+    try {
+      await setFastMode(true, resolvedMinutes);
+      setFastModeModalOpen(false);
+      Alert.alert(
+        'Mode Live Cepat Aktif ⚡',
+        `Update GPS dipercepat menjadi tiap 5 detik selama ${formatRemainingDuration(
+          resolvedMinutes
+        )}, lalu otomatis kembali normal.`
+      );
+    } finally {
+      setTogglingFastMode(false);
+    }
+  };
+
+  const handleTurnOffFastMode = async () => {
+    if (!coupleId || !uid) return;
+    setTogglingFastMode(true);
+    try {
+      await setFastMode(false);
+      setFastModeModalOpen(false);
+    } finally {
+      setTogglingFastMode(false);
+    }
+  };
+
   const handleShowTripRoute = async (
     trip: TravelTrip,
     ownerName: string
@@ -390,10 +583,47 @@ export function MapScreen() {
           ref={mapRef}
           style={styles.map}
           provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
+          mapType={mapType}
           initialRegion={initialRegion}
+          onRegionChangeComplete={(region) =>
+            setMapCenter({
+              latitude: region.latitude,
+              longitude: region.longitude,
+            })
+          }
           showsUserLocation={false}
           showsMyLocationButton={false}
         >
+          {!activeTripRoute &&
+            savedPlaces.map((place) => (
+              <React.Fragment key={place.id}>
+                <Circle
+                  center={{
+                    latitude: place.latitude,
+                    longitude: place.longitude,
+                  }}
+                  radius={place.radiusMeters}
+                  fillColor="rgba(232, 93, 117, 0.12)"
+                  strokeColor="rgba(232, 93, 117, 0.45)"
+                  strokeWidth={1.5}
+                />
+                <Marker
+                  coordinate={{
+                    latitude: place.latitude,
+                    longitude: place.longitude,
+                  }}
+                  title={`${place.emoji} ${place.name}`}
+                  description={`Radius deteksi ${place.radiusMeters} m`}
+                  tracksViewChanges={false}
+                >
+                  <View style={styles.savedPlacePin}>
+                    <Text style={styles.savedPlacePinEmoji}>
+                      {place.emoji}
+                    </Text>
+                  </View>
+                </Marker>
+              </React.Fragment>
+            ))}
           {effectiveMyLocation && sharingEnabled && (
             <Marker
               key={`me-${userProfile?.avatarUrl ?? 'none'}`}
@@ -580,10 +810,39 @@ export function MapScreen() {
               </TouchableOpacity>
             </View>
           )}
+
+          {isFastModeActive && (
+            <View style={styles.fastBanner}>
+              <Text style={styles.fastBannerText} numberOfLines={1}>
+                ⚡ Live Cepat (5 dtk) • Sisa{' '}
+                {formatRemainingDuration(fastModeMinutesLeft)}
+              </Text>
+              <TouchableOpacity
+                onPress={handleTurnOffFastMode}
+                disabled={togglingFastMode}
+              >
+                <Text style={styles.routeCloseText}>Matikan</Text>
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
 
         {/* Floating Action Buttons */}
         <View style={styles.fabColumn}>
+          <TouchableOpacity
+            style={styles.fab}
+            onPress={() =>
+              setMapType((prev) =>
+                prev === 'standard' ? 'hybrid' : 'standard'
+              )
+            }
+          >
+            <Ionicons
+              name={mapType === 'hybrid' ? 'map-outline' : 'layers-outline'}
+              size={20}
+              color={mapType === 'hybrid' ? colors.primary : colors.text}
+            />
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.fab}
             onPress={() =>
@@ -656,68 +915,139 @@ export function MapScreen() {
                         )} • ${formatSpeedKmh(partnerLocation.speed)}`
                       : 'Belum ada data lokasi'}
                   </Text>
+                  {(partnerSavedPlace || partnerAreaLabel) &&
+                    partnerIsVisible && (
+                      <Text style={styles.partnerAreaText} numberOfLines={1}>
+                        {partnerSavedPlace
+                          ? `${partnerSavedPlace.emoji} Di ${partnerSavedPlace.name}${
+                              partnerAreaLabel ? ` • ${partnerAreaLabel}` : ''
+                            }`
+                          : `📍 ${partnerAreaLabel}`}
+                      </Text>
+                    )}
                 </View>
-                <View style={styles.rightChipsRow}>
-                  {effectiveMyLocation &&
-                    sharingEnabled &&
-                    partnerLocation &&
-                    partnerIsVisible &&
-                    !activeTripRoute && (
-                      <TouchableOpacity
-                        onPress={handleTogglePartnerRoadRoute}
-                        disabled={loadingPartnerRoute}
-                        style={[
-                          styles.roadChip,
-                          partnerRoadRoute && styles.roadChipActive,
-                        ]}
-                      >
-                        {loadingPartnerRoute ? (
-                          <ActivityIndicator
-                            size="small"
+
+                <View style={styles.batteryChip}>
+                  <Ionicons
+                    name={
+                      partnerLocation?.isCharging
+                        ? 'battery-charging'
+                        : 'battery-half'
+                    }
+                    size={16}
+                    color={colors.secondary}
+                  />
+                  <Text style={styles.batteryText}>
+                    {partnerLocation?.batteryLevel !== null &&
+                    partnerLocation?.batteryLevel !== undefined
+                      ? `${partnerLocation.batteryLevel}%`
+                      : '--'}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.quickActionsRow}>
+                {effectiveMyLocation &&
+                  sharingEnabled &&
+                  partnerLocation &&
+                  partnerIsVisible &&
+                  !activeTripRoute && (
+                    <TouchableOpacity
+                      onPress={handleTogglePartnerRoadRoute}
+                      disabled={loadingPartnerRoute}
+                      style={[
+                        styles.actionChip,
+                        partnerRoadRoute && styles.actionChipActive,
+                      ]}
+                    >
+                      {loadingPartnerRoute ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={
+                            partnerRoadRoute ? colors.white : colors.primaryDark
+                          }
+                        />
+                      ) : (
+                        <>
+                          <Ionicons
+                            name="car-outline"
+                            size={13}
                             color={
-                              partnerRoadRoute ? colors.white : colors.primary
+                              partnerRoadRoute
+                                ? colors.white
+                                : colors.primaryDark
                             }
                           />
-                        ) : (
-                          <>
-                            <Ionicons
-                              name="car-outline"
-                              size={14}
-                              color={
-                                partnerRoadRoute ? colors.white : colors.primary
-                              }
-                            />
-                            <Text
-                              style={[
-                                styles.roadChipText,
-                                partnerRoadRoute && styles.roadChipTextActive,
-                              ]}
-                            >
-                              {partnerRoadRoute ? 'Jalur Nyata ✓' : 'Jalur Nyata'}
-                            </Text>
-                          </>
-                        )}
-                      </TouchableOpacity>
-                    )}
+                          <Text
+                            style={[
+                              styles.actionChipText,
+                              partnerRoadRoute && styles.actionChipTextActive,
+                            ]}
+                          >
+                            {partnerRoadRoute ? 'Jalur Nyata ✓' : 'Jalur Nyata'}
+                          </Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+                  )}
 
-                  <View style={styles.batteryChip}>
+                {partnerLocation && partnerIsVisible && (
+                  <TouchableOpacity
+                    onPress={handleOpenGoogleMapsNavigation}
+                    style={styles.actionChip}
+                  >
                     <Ionicons
-                      name={
-                        partnerLocation?.isCharging
-                          ? 'battery-charging'
-                          : 'battery-half'
-                      }
-                      size={16}
-                      color={colors.secondary}
+                      name="navigate-outline"
+                      size={13}
+                      color={colors.primaryDark}
                     />
-                    <Text style={styles.batteryText}>
-                      {partnerLocation?.batteryLevel !== null &&
-                      partnerLocation?.batteryLevel !== undefined
-                        ? `${partnerLocation.batteryLevel}%`
-                        : '--'}
-                    </Text>
-                  </View>
-                </View>
+                    <Text style={styles.actionChipText}>Arahkan</Text>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  onPress={handleOpenFastModePicker}
+                  disabled={togglingFastMode}
+                  style={[
+                    styles.actionChip,
+                    isFastModeActive && styles.actionChipActive,
+                  ]}
+                >
+                  <Ionicons
+                    name="flash-outline"
+                    size={13}
+                    color={
+                      isFastModeActive ? colors.white : colors.primaryDark
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.actionChipText,
+                      isFastModeActive && styles.actionChipTextActive,
+                    ]}
+                  >
+                    {isFastModeActive
+                      ? `Live ${formatRemainingDuration(
+                          fastModeMinutesLeft,
+                          true
+                        )}`
+                      : 'Live 5 dtk'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => setPlacesModalOpen(true)}
+                  style={styles.actionChip}
+                >
+                  <Ionicons
+                    name="home-outline"
+                    size={13}
+                    color={colors.primaryDark}
+                  />
+                  <Text style={styles.actionChipText}>
+                    Tempat ({savedPlaces.length})
+                  </Text>
+                </TouchableOpacity>
               </View>
 
               <View style={styles.switchRow}>
@@ -779,17 +1109,172 @@ export function MapScreen() {
       </View>
 
       {couple && (
-        <TravelHistoryModal
-          visible={historyModalOpen}
-          coupleId={coupleId}
-          myUid={uid}
-          partnerUid={partnerProfile?.uid ?? ''}
-          myName={userProfile?.displayName ?? 'Kamu'}
-          partnerName={partnerProfile?.displayName ?? 'Pasangan'}
-          onClose={() => setHistoryModalOpen(false)}
-          onShowTripRoute={handleShowTripRoute}
-          onFocusPoint={handleFocusHistoryPoint}
-        />
+        <>
+          <TravelHistoryModal
+            visible={historyModalOpen}
+            coupleId={coupleId}
+            myUid={uid}
+            partnerUid={partnerProfile?.uid ?? ''}
+            myName={userProfile?.displayName ?? 'Kamu'}
+            partnerName={partnerProfile?.displayName ?? 'Pasangan'}
+            onClose={() => setHistoryModalOpen(false)}
+            onShowTripRoute={handleShowTripRoute}
+            onFocusPoint={handleFocusHistoryPoint}
+          />
+          <SavedPlacesModal
+            visible={placesModalOpen}
+            coupleId={coupleId}
+            uid={uid}
+            places={savedPlaces}
+            myLocation={effectiveMyLocation}
+            partnerLocation={partnerIsVisible ? partnerLocation : null}
+            mapCenter={mapCenter}
+            onClose={() => setPlacesModalOpen(false)}
+            onFocusPlace={(place) =>
+              focusCoordinate(place.latitude, place.longitude)
+            }
+          />
+          <Modal
+            visible={fastModeModalOpen}
+            transparent
+            animationType="fade"
+            statusBarTranslucent
+            onRequestClose={() => setFastModeModalOpen(false)}
+          >
+            <KeyboardAvoidingView behavior="padding" style={styles.modalBackdrop}>
+              <View style={styles.modalCard}>
+                <View style={styles.modalHeader}>
+                  <Text style={styles.modalTitle}>Mode Live Cepat ⚡</Text>
+                  <TouchableOpacity
+                    onPress={() => setFastModeModalOpen(false)}
+                    hitSlop={8}
+                  >
+                    <Ionicons
+                      name="close"
+                      size={22}
+                      color={colors.textSecondary}
+                    />
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={styles.modalSub}>
+                  Pilih berapa lama GPS diperbarui tiap 5 detik (maksimal 12
+                  jam), setelah itu otomatis kembali normal.
+                </Text>
+
+                <Text style={styles.modalLabel}>Pilihan Cepat</Text>
+                <View style={styles.presetRow}>
+                  {FAST_MODE_PRESETS.map((preset) => {
+                    const active =
+                      selectedFastPreset === preset.minutes &&
+                      customFastValue.trim().length === 0;
+                    return (
+                      <TouchableOpacity
+                        key={preset.minutes}
+                        onPress={() => {
+                          setSelectedFastPreset(preset.minutes);
+                          setCustomFastValue('');
+                        }}
+                        style={[
+                          styles.presetChip,
+                          active && styles.presetChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.presetChipText,
+                            active && styles.presetChipTextActive,
+                          ]}
+                        >
+                          {preset.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <Text style={styles.modalLabel}>
+                  Atau Masukkan Sendiri (Opsional)
+                </Text>
+                <View style={styles.customDurationRow}>
+                  <TextInput
+                    value={customFastValue}
+                    onChangeText={(txt) => {
+                      setCustomFastValue(txt);
+                      if (txt.trim().length > 0) {
+                        setSelectedFastPreset(null);
+                      } else if (selectedFastPreset === null) {
+                        setSelectedFastPreset(30);
+                      }
+                    }}
+                    placeholder={
+                      customFastUnit === 'hours' ? 'Contoh: 3' : 'Contoh: 45'
+                    }
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="number-pad"
+                    maxLength={3}
+                    style={styles.customInput}
+                  />
+                  <TouchableOpacity
+                    onPress={() => setCustomFastUnit('minutes')}
+                    style={[
+                      styles.unitChip,
+                      customFastUnit === 'minutes' && styles.presetChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.presetChipText,
+                        customFastUnit === 'minutes' &&
+                          styles.presetChipTextActive,
+                      ]}
+                    >
+                      Menit
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => setCustomFastUnit('hours')}
+                    style={[
+                      styles.unitChip,
+                      customFastUnit === 'hours' && styles.presetChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.presetChipText,
+                        customFastUnit === 'hours' &&
+                          styles.presetChipTextActive,
+                      ]}
+                    >
+                      Jam
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                <PrimaryButton
+                  title={
+                    isFastModeActive
+                      ? 'Perbarui Durasi ⚡'
+                      : 'Aktifkan Live Cepat ⚡'
+                  }
+                  onPress={handleConfirmFastMode}
+                  loading={togglingFastMode}
+                  style={styles.modalPrimaryBtn}
+                />
+
+                {isFastModeActive && (
+                  <PrimaryButton
+                    title="Matikan Live Cepat"
+                    variant="outline"
+                    onPress={handleTurnOffFastMode}
+                    loading={togglingFastMode}
+                    style={styles.modalSecondaryBtn}
+                  />
+                )}
+              </View>
+            </KeyboardAvoidingView>
+          </Modal>
+        </>
       )}
     </SafeAreaView>
   );
@@ -895,8 +1380,41 @@ const styles = StyleSheet.create({
   fabColumn: {
     position: 'absolute',
     right: 14,
-    bottom: 200,
+    bottom: 260,
     gap: 10,
+  },
+  savedPlacePin: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.surface,
+    borderWidth: 2,
+    borderColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...cardShadow,
+  },
+  savedPlacePinEmoji: {
+    fontSize: 15,
+  },
+  fastBanner: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.primaryLight,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.sm,
+  },
+  fastBannerText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primaryDark,
+    flex: 1,
+    marginRight: 8,
   },
   fab: {
     width: 44,
@@ -942,6 +1460,38 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.textSecondary,
     marginTop: 2,
+  },
+  partnerAreaText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.secondary,
+    marginTop: 3,
+  },
+  quickActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 8,
+  },
+  actionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.primaryLight,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: radii.full,
+  },
+  actionChipActive: {
+    backgroundColor: colors.primary,
+  },
+  actionChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primaryDark,
+  },
+  actionChipTextActive: {
+    color: colors.white,
   },
   batteryChip: {
     flexDirection: 'row',
@@ -1023,5 +1573,97 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: colors.secondary,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(35, 25, 45, 0.45)',
+    justifyContent: 'center',
+    padding: spacing.lg,
+  },
+  modalCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
+    padding: spacing.lg,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: colors.text,
+  },
+  modalSub: {
+    fontSize: 12,
+    color: colors.textSecondary,
+    marginTop: 4,
+    marginBottom: spacing.md,
+    lineHeight: 18,
+  },
+  modalLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textSecondary,
+    marginBottom: 8,
+    marginTop: 6,
+  },
+  presetRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: spacing.sm,
+  },
+  presetChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: radii.full,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  presetChipActive: {
+    backgroundColor: colors.primaryLight,
+    borderColor: colors.primary,
+  },
+  presetChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textSecondary,
+  },
+  presetChipTextActive: {
+    color: colors.primaryDark,
+  },
+  customDurationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: spacing.md,
+  },
+  customInput: {
+    flex: 1,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 9,
+    fontSize: 14,
+    color: colors.text,
+  },
+  unitChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: radii.sm,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  modalPrimaryBtn: {
+    marginTop: 4,
+  },
+  modalSecondaryBtn: {
+    marginTop: 8,
   },
 });

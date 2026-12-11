@@ -24,7 +24,9 @@ import {
 } from '../services/coupleService';
 import {
   ensureBackgroundTrackingRunning,
+  getFastModeUntil,
   saveBackgroundTrackingContext,
+  setFastLiveModeEnabled,
   startForegroundTracking,
   subscribeToCoupleLocations,
 } from '../services/locationService';
@@ -54,6 +56,8 @@ interface AuthContextValue {
   pushPermissionStatus: PushPermissionStatus;
   pushRegistrationError: string | null;
   retryPushRegistration: () => Promise<boolean>;
+  fastModeUntil: number;
+  setFastMode: (enabled: boolean, durationMinutes?: number) => Promise<void>;
   isSupabaseConfigured: boolean;
   isGoogleMapsConfigured: boolean;
 }
@@ -79,6 +83,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [pushRegistrationError, setPushRegistrationError] = useState<
     string | null
   >(null);
+  const [fastModeUntil, setFastModeUntil] = useState(0);
 
   // 1. Pantau status autentikasi Supabase
   useEffect(() => {
@@ -272,7 +277,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return subscribeToUser(partnerId, setPartnerProfile);
   }, [partnerId]);
 
-  // 5. Sinkronkan konteks background tracking & jalankan foreground tracking saat aktif
+  // 5a. Sinkronkan konteks background tracking tanpa me-restart watcher setiap profil/token berubah
   const sharingEnabled = userProfile?.locationSharingEnabled !== false;
 
   useEffect(() => {
@@ -280,9 +285,60 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    saveBackgroundTrackingContext(authUid, coupleId, sharingEnabled).catch(
-      () => {}
-    );
+    saveBackgroundTrackingContext(
+      authUid,
+      coupleId,
+      sharingEnabled,
+      userProfile?.displayName,
+      partnerProfile?.expoPushToken
+    ).catch(() => {});
+  }, [
+    authUid,
+    coupleId,
+    sharingEnabled,
+    userProfile?.displayName,
+    partnerProfile?.expoPushToken,
+  ]);
+
+  // 5b. Muat & pantau batas waktu Mode Live Cepat (5 detik)
+  useEffect(() => {
+    getFastModeUntil().then(setFastModeUntil).catch(() => {});
+  }, [authUid, coupleId]);
+
+  useEffect(() => {
+    if (fastModeUntil <= 0) return;
+    const remainingMs = fastModeUntil - Date.now();
+    if (remainingMs <= 0) {
+      setFastModeUntil(0);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setFastModeUntil(0);
+    }, remainingMs);
+    return () => clearTimeout(timer);
+  }, [fastModeUntil]);
+
+  const setFastMode = useCallback(
+    async (enabled: boolean, durationMinutes?: number) => {
+      if (!authUid || !coupleId) return;
+      const until = await setFastLiveModeEnabled(
+        coupleId,
+        authUid,
+        enabled,
+        durationMinutes
+      );
+      setFastModeUntil(until);
+    },
+    [authUid, coupleId]
+  );
+
+  // 5c. Jalankan foreground tracking & auto-recovery background tracking
+  const isFastModeActive = fastModeUntil > Date.now();
+
+  useEffect(() => {
+    if (!authUid || !coupleId || !isSupabaseConfigured) {
+      return;
+    }
 
     if (!sharingEnabled) {
       return;
@@ -291,7 +347,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let subscription: Location.LocationSubscription | null = null;
     let active = true;
 
-    startForegroundTracking(coupleId, authUid)
+    startForegroundTracking(coupleId, authUid, { fastMode: isFastModeActive })
       .then((sub) => {
         if (!active) {
           sub?.remove();
@@ -305,6 +361,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
+        getFastModeUntil().then(setFastModeUntil).catch(() => {});
         ensureBackgroundTrackingRunning(coupleId, authUid).catch(() => {});
       }
     });
@@ -314,7 +371,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       appStateSub.remove();
       subscription?.remove();
     };
-  }, [authUid, coupleId, sharingEnabled]);
+  }, [authUid, coupleId, sharingEnabled, isFastModeActive]);
 
   // 6. Listener notifikasi lokal realtime untuk pesan, mood, pertanyaan harian, catatan, bucket, kalender, & kangen
   const partnerNameRef = useRef('Pasanganmu');
@@ -354,6 +411,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       pushPermissionStatus,
       pushRegistrationError,
       retryPushRegistration: syncPushRegistration,
+      fastModeUntil,
+      setFastMode,
       isSupabaseConfigured,
       isGoogleMapsConfigured,
     };
@@ -375,6 +434,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     pushPermissionStatus,
     pushRegistrationError,
     syncPushRegistration,
+    fastModeUntil,
+    setFastMode,
   ]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

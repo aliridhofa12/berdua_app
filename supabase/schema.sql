@@ -171,6 +171,22 @@ create table if not exists public.events (
   created_at bigint not null
 );
 
+-- 11. Tabel Saved Places (lokasi penting & notifikasi tiba/berangkat)
+create table if not exists public.saved_places (
+  id uuid primary key default gen_random_uuid(),
+  couple_id uuid not null references public.couples(id) on delete cascade,
+  name text not null,
+  emoji text not null default '🏠',
+  latitude double precision not null,
+  longitude double precision not null,
+  radius_meters integer not null default 150,
+  created_by uuid not null references auth.users(id) on delete cascade,
+  created_at bigint not null
+);
+
+create index if not exists idx_saved_places_couple_id
+  on public.saved_places(couple_id, created_at desc);
+
 -- ============================================================================
 -- Trigger otomatis membuat profil saat user baru mendaftar
 -- ============================================================================
@@ -257,6 +273,7 @@ alter table public.notes enable row level security;
 alter table public.bucket_items enable row level security;
 alter table public.events enable row level security;
 alter table public.location_history enable row level security;
+alter table public.saved_places enable row level security;
 
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on
@@ -269,7 +286,8 @@ grant select, insert, update, delete on
   public.notes,
   public.bucket_items,
   public.events,
-  public.location_history
+  public.location_history,
+  public.saved_places
 to authenticated;
 
 -- Policies: profiles
@@ -356,6 +374,13 @@ create policy "events_couple_member"
 drop policy if exists "location_history_couple_member" on public.location_history;
 create policy "location_history_couple_member"
   on public.location_history for all
+  to authenticated
+  using (public.is_couple_member(couple_id))
+  with check (public.is_couple_member(couple_id));
+
+drop policy if exists "saved_places_couple_member" on public.saved_places;
+create policy "saved_places_couple_member"
+  on public.saved_places for all
   to authenticated
   using (public.is_couple_member(couple_id))
   with check (public.is_couple_member(couple_id));
@@ -522,6 +547,7 @@ alter table public.couples replica identity full;
 alter table public.notes replica identity full;
 alter table public.bucket_items replica identity full;
 alter table public.events replica identity full;
+alter table public.saved_places replica identity full;
 
 do $$
 declare
@@ -536,7 +562,8 @@ declare
     'notes',
     'bucket_items',
     'events',
-    'location_history'
+    'location_history',
+    'saved_places'
   ];
 begin
   foreach tbl in array tables loop

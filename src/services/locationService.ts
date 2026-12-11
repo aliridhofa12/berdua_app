@@ -15,6 +15,11 @@ import {
   calculateDistanceMeters,
   evaluateLocationUpdate,
 } from '../utils/geo';
+import {
+  sendLowBatteryNotification,
+  sendPlaceTransitionNotification,
+} from './notificationService';
+import { readCachedSavedPlaces } from './savedPlacesService';
 
 export const BACKGROUND_LOCATION_TASK = 'BERDUA_BACKGROUND_LOCATION_TASK';
 
@@ -24,10 +29,18 @@ const BG_SHARING_KEY = '@berdua/bg_sharing';
 const BG_DESIRED_KEY = '@berdua/bg_desired';
 const BG_CONFIG_VERSION_KEY = '@berdua/bg_config_version';
 const BG_CONFIG_VERSION = '2';
+const BG_MY_NAME_KEY = '@berdua/bg_my_name';
+const BG_PARTNER_TOKEN_KEY = '@berdua/bg_partner_push_token';
+const ACTIVE_PLACE_IDS_KEY = '@berdua/active_place_ids';
+const LOW_BATTERY_NOTIFIED_KEY = '@berdua/low_battery_notified';
+const FAST_MODE_UNTIL_KEY = '@berdua/fast_mode_until';
 const LAST_ACCEPTED_LOC_KEY = '@berdua/last_accepted_loc';
+const PENDING_JUMP_LOC_KEY = '@berdua/pending_jump_loc';
 const LAST_HISTORY_LOC_KEY = '@berdua/last_history_loc';
 const LAST_HEARTBEAT_SENT_KEY = '@berdua/last_heartbeat_sent_at';
 const HEARTBEAT_INTERVAL_MS = 120_000;
+const FAST_MODE_DURATION_MS = 30 * 60 * 1000;
+const GEOFENCE_EXIT_BUFFER_METERS = 40;
 
 function isAuthOrJwtError(
   error: { code?: string; message?: string } | null | undefined
@@ -164,7 +177,10 @@ export async function publishLocation(
     options?.recordedAt && Number.isFinite(options.recordedAt)
       ? options.recordedAt
       : Date.now();
-  const prev = await readStoredSample(LAST_ACCEPTED_LOC_KEY);
+  const [prev, pendingJump] = await Promise.all([
+    readStoredSample(LAST_ACCEPTED_LOC_KEY),
+    readStoredSample(PENDING_JUMP_LOC_KEY),
+  ]);
   const nextSample: LocationFixSample = {
     latitude: coords.latitude,
     longitude: coords.longitude,
@@ -173,10 +189,20 @@ export async function publishLocation(
     updatedAt: now,
   };
 
-  const evaluation = evaluateLocationUpdate(prev, nextSample);
+  const evaluation = evaluateLocationUpdate(prev, nextSample, pendingJump);
+  if (evaluation.action === 'stage_jump' && !options?.force) {
+    await AsyncStorage.setItem(
+      PENDING_JUMP_LOC_KEY,
+      JSON.stringify(nextSample)
+    ).catch(() => {});
+    return null;
+  }
+
   if (evaluation.action === 'ignore' && !options?.force) {
     return null;
   }
+
+  await AsyncStorage.removeItem(PENDING_JUMP_LOC_KEY).catch(() => {});
 
   // Jika hanya heartbeat (user diam / drift GPS), pertahankan koordinat lama agar marker tidak loncat
   const isHeartbeat =
@@ -294,7 +320,182 @@ export async function publishLocation(
     }
   }
 
+  try {
+    await Promise.all([
+      checkAndRevertExpiredFastMode(coupleId, uid),
+      checkLowBatteryAndNotify(coupleId, uid, batteryLevel, isCharging),
+      !isHeartbeat
+        ? checkSavedPlacesTransitions(coupleId, uid, latToSave, lonToSave)
+        : Promise.resolve(),
+    ]);
+  } catch {
+    // Jangan ganggu penyimpanan lokasi utama jika evaluasi alert opsional gagal
+  }
+
   return { latitude: latToSave, longitude: lonToSave, speedKmh: speedKmhToSave };
+}
+
+async function checkAndRevertExpiredFastMode(
+  coupleId: string,
+  uid: string
+): Promise<void> {
+  const raw = await AsyncStorage.getItem(FAST_MODE_UNTIL_KEY);
+  if (!raw) return;
+  const until = Number(raw);
+  if (Number.isFinite(until) && until > Date.now()) {
+    return;
+  }
+
+  await AsyncStorage.removeItem(FAST_MODE_UNTIL_KEY).catch(() => {});
+  const bgActive = await isBackgroundTrackingActive();
+  if (bgActive) {
+    await startBackgroundTracking(coupleId, uid, { forceRestart: true }).catch(
+      () => {}
+    );
+  }
+}
+
+async function checkLowBatteryAndNotify(
+  coupleId: string,
+  uid: string,
+  batteryLevel: number | null,
+  isCharging: boolean
+): Promise<void> {
+  if (batteryLevel === null) return;
+
+  if (batteryLevel >= 25 || isCharging) {
+    await AsyncStorage.setItem(LOW_BATTERY_NOTIFIED_KEY, 'false').catch(
+      () => {}
+    );
+    return;
+  }
+
+  if (batteryLevel <= 15 && !isCharging) {
+    const alreadyNotified = await AsyncStorage.getItem(
+      LOW_BATTERY_NOTIFIED_KEY
+    );
+    if (alreadyNotified === 'true') {
+      return;
+    }
+
+    const [myName, partnerToken] = await Promise.all([
+      AsyncStorage.getItem(BG_MY_NAME_KEY),
+      AsyncStorage.getItem(BG_PARTNER_TOKEN_KEY),
+    ]);
+
+    await AsyncStorage.setItem(LOW_BATTERY_NOTIFIED_KEY, 'true').catch(
+      () => {}
+    );
+    await sendLowBatteryNotification(
+      coupleId,
+      uid,
+      myName || 'Pasanganmu',
+      batteryLevel,
+      partnerToken
+    );
+  }
+}
+
+async function checkSavedPlacesTransitions(
+  coupleId: string,
+  uid: string,
+  latitude: number,
+  longitude: number
+): Promise<void> {
+  const places = await readCachedSavedPlaces(coupleId);
+  if (places.length === 0) {
+    return;
+  }
+
+  const rawActive = await AsyncStorage.getItem(ACTIVE_PLACE_IDS_KEY);
+  if (rawActive === null) {
+    // Inisialisasi awal diam-diam agar tidak memicu notifikasi palsu saat pertama kali aktif
+    const initialIds = places
+      .filter(
+        (place) =>
+          calculateDistanceMeters(
+            latitude,
+            longitude,
+            place.latitude,
+            place.longitude
+          ) <= place.radiusMeters
+      )
+      .map((p) => p.id);
+    await AsyncStorage.setItem(
+      ACTIVE_PLACE_IDS_KEY,
+      JSON.stringify(initialIds)
+    ).catch(() => {});
+    return;
+  }
+
+  let prevIds: string[] = [];
+  try {
+    const parsed = JSON.parse(rawActive);
+    if (Array.isArray(parsed)) {
+      prevIds = parsed.filter((id): id is string => typeof id === 'string');
+    }
+  } catch {
+    prevIds = [];
+  }
+
+  const prevSet = new Set(prevIds);
+  const nextIds: string[] = [];
+  const transitions: Array<{ placeName: string; emoji: string; type: 'enter' | 'exit' }> = [];
+
+  for (const place of places) {
+    const dist = calculateDistanceMeters(
+      latitude,
+      longitude,
+      place.latitude,
+      place.longitude
+    );
+    const wasInside = prevSet.has(place.id);
+
+    if (wasInside) {
+      if (dist > place.radiusMeters + GEOFENCE_EXIT_BUFFER_METERS) {
+        transitions.push({
+          placeName: place.name,
+          emoji: place.emoji,
+          type: 'exit',
+        });
+      } else {
+        nextIds.push(place.id);
+      }
+    } else if (dist <= place.radiusMeters) {
+      nextIds.push(place.id);
+      transitions.push({
+        placeName: place.name,
+        emoji: place.emoji,
+        type: 'enter',
+      });
+    }
+  }
+
+  await AsyncStorage.setItem(
+    ACTIVE_PLACE_IDS_KEY,
+    JSON.stringify(nextIds)
+  ).catch(() => {});
+
+  if (transitions.length === 0) {
+    return;
+  }
+
+  const [myName, partnerToken] = await Promise.all([
+    AsyncStorage.getItem(BG_MY_NAME_KEY),
+    AsyncStorage.getItem(BG_PARTNER_TOKEN_KEY),
+  ]);
+
+  for (const item of transitions) {
+    await sendPlaceTransitionNotification(
+      coupleId,
+      uid,
+      myName || 'Pasanganmu',
+      item.placeName,
+      item.emoji,
+      item.type,
+      partnerToken
+    );
+  }
 }
 
 // Didaftarkan pada top-level modul agar selalu siap saat app berjalan di background.
@@ -348,13 +549,25 @@ try {
 export async function saveBackgroundTrackingContext(
   uid: string,
   coupleId: string,
-  sharingEnabled: boolean
+  sharingEnabled: boolean,
+  myDisplayName?: string,
+  partnerPushToken?: string | null
 ): Promise<void> {
-  await AsyncStorage.multiSet([
+  const entries: Array<[string, string]> = [
     [BG_UID_KEY, uid],
     [BG_COUPLE_ID_KEY, coupleId],
     [BG_SHARING_KEY, sharingEnabled ? 'true' : 'false'],
-  ]);
+  ];
+
+  if (typeof myDisplayName === 'string' && myDisplayName.trim().length > 0) {
+    entries.push([BG_MY_NAME_KEY, myDisplayName.trim()]);
+  }
+
+  if (partnerPushToken !== undefined) {
+    entries.push([BG_PARTNER_TOKEN_KEY, partnerPushToken ?? '']);
+  }
+
+  await AsyncStorage.multiSet(entries);
 }
 
 export async function clearBackgroundTrackingContext(): Promise<void> {
@@ -364,10 +577,68 @@ export async function clearBackgroundTrackingContext(): Promise<void> {
     BG_SHARING_KEY,
     BG_DESIRED_KEY,
     BG_CONFIG_VERSION_KEY,
+    BG_MY_NAME_KEY,
+    BG_PARTNER_TOKEN_KEY,
+    ACTIVE_PLACE_IDS_KEY,
+    LOW_BATTERY_NOTIFIED_KEY,
+    FAST_MODE_UNTIL_KEY,
     LAST_ACCEPTED_LOC_KEY,
+    PENDING_JUMP_LOC_KEY,
     LAST_HISTORY_LOC_KEY,
     LAST_HEARTBEAT_SENT_KEY,
   ]);
+}
+
+/**
+ * Mengembalikan timestamp (ms) berakhirnya Mode Live Cepat jika masih aktif, atau 0 jika sudah habis.
+ */
+export async function getFastModeUntil(): Promise<number> {
+  try {
+    const raw = await AsyncStorage.getItem(FAST_MODE_UNTIL_KEY);
+    if (!raw) return 0;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > Date.now()) {
+      return parsed;
+    }
+    await AsyncStorage.removeItem(FAST_MODE_UNTIL_KEY).catch(() => {});
+    return 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Mengaktifkan Mode Live Cepat (update GPS tiap 5 detik sesuai durasi pilihan) atau mengembalikan ke normal.
+ */
+export async function setFastLiveModeEnabled(
+  coupleId: string,
+  uid: string,
+  enabled: boolean,
+  durationMinutes: number = 30
+): Promise<number> {
+  const safeMinutes = Math.max(
+    1,
+    Math.min(
+      720,
+      Number.isFinite(durationMinutes) ? Math.round(durationMinutes) : 30
+    )
+  );
+  const nextUntil = enabled ? Date.now() + safeMinutes * 60 * 1000 : 0;
+
+  if (enabled) {
+    await AsyncStorage.setItem(FAST_MODE_UNTIL_KEY, String(nextUntil));
+  } else {
+    await AsyncStorage.removeItem(FAST_MODE_UNTIL_KEY).catch(() => {});
+  }
+
+  const bgActive = await isBackgroundTrackingActive();
+  if (bgActive) {
+    await startBackgroundTracking(coupleId, uid, { forceRestart: true }).catch(
+      () => {}
+    );
+  }
+
+  return nextUntil;
 }
 
 export function subscribeToCoupleLocations(
@@ -497,7 +768,8 @@ export async function refreshCurrentLocationOnce(
 
 export async function startForegroundTracking(
   coupleId: string,
-  uid: string
+  uid: string,
+  options?: { fastMode?: boolean }
 ): Promise<Location.LocationSubscription | null> {
   const { status } = await Location.requestForegroundPermissionsAsync();
   if (status !== 'granted') {
@@ -519,11 +791,13 @@ export async function startForegroundTracking(
     // Tetap lanjutkan watchPositionAsync meski initial fix gagal
   }
 
+  const isFast = Boolean(options?.fastMode);
+
   return Location.watchPositionAsync(
     {
       accuracy: Location.Accuracy.High,
-      timeInterval: 10000,
-      distanceInterval: 10,
+      timeInterval: isFast ? 5000 : 10000,
+      distanceInterval: isFast ? 5 : 10,
     },
     async (location) => {
       try {
@@ -563,10 +837,12 @@ export async function startBackgroundTracking(
 
     await saveBackgroundTrackingContext(uid, coupleId, true);
 
-    const [alreadyStarted, storedVersion] = await Promise.all([
+    const [alreadyStarted, storedVersion, fastUntil] = await Promise.all([
       Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK),
       AsyncStorage.getItem(BG_CONFIG_VERSION_KEY),
+      getFastModeUntil(),
     ]);
+    const isFast = fastUntil > Date.now();
 
     if (
       alreadyStarted &&
@@ -581,7 +857,7 @@ export async function startBackgroundTracking(
     if (!activeNow) {
       await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
         accuracy: Location.Accuracy.High,
-        timeInterval: 20000,
+        timeInterval: isFast ? 5000 : 20000,
         distanceInterval: 0,
         deferredUpdatesInterval: 0,
         deferredUpdatesDistance: 0,
@@ -589,8 +865,9 @@ export async function startBackgroundTracking(
         showsBackgroundLocationIndicator: true,
         foregroundService: {
           notificationTitle: 'Berdua aktif berbagi lokasi',
-          notificationBody:
-            'Lokasi & baterai terus diperbarui secara aman untuk pasanganmu.',
+          notificationBody: isFast
+            ? 'Mode Live Cepat aktif (update tiap 5 detik).'
+            : 'Lokasi & baterai terus diperbarui secara aman untuk pasanganmu.',
           notificationColor: '#E85D75',
           killServiceOnDestroy: false,
         },
