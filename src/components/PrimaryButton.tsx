@@ -7,7 +7,8 @@ import {
   TouchableOpacity,
   ViewStyle,
 } from 'react-native';
-import { colors, radii, spacing } from '../theme/theme';
+import { useAppTheme } from '../context/ThemeContext';
+import { radii, spacing } from '../theme/theme';
 
 interface PrimaryButtonProps {
   title: string;
@@ -26,19 +27,23 @@ export function PrimaryButton({
   variant = 'primary',
   style,
 }: PrimaryButtonProps) {
+  const { colors } = useAppTheme();
   const isDisabled = disabled || loading;
 
-  const variantStyle =
+  const variantStyle: ViewStyle =
     variant === 'outline'
-      ? styles.outline
+      ? {
+          backgroundColor: 'transparent',
+          borderWidth: 1.5,
+          borderColor: colors.primary,
+        }
       : variant === 'secondary'
-      ? styles.secondary
+      ? { backgroundColor: colors.secondary }
       : variant === 'danger'
-      ? styles.danger
-      : styles.primary;
+      ? { backgroundColor: colors.danger }
+      : { backgroundColor: colors.primary };
 
-  const textStyle =
-    variant === 'outline' ? styles.outlineText : styles.solidText;
+  const textColor = variant === 'outline' ? colors.primary : colors.white;
 
   return (
     <TouchableOpacity
@@ -53,12 +58,9 @@ export function PrimaryButton({
       ]}
     >
       {loading ? (
-        <ActivityIndicator
-          color={variant === 'outline' ? colors.primary : colors.white}
-          size="small"
-        />
+        <ActivityIndicator color={textColor} size="small" />
       ) : (
-        <Text style={[styles.label, textStyle]} numberOfLines={2}>
+        <Text style={[styles.label, { color: textColor }]} numberOfLines={2}>
           {title}
         </Text>
       )}
@@ -75,20 +77,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  primary: {
-    backgroundColor: colors.primary,
-  },
-  secondary: {
-    backgroundColor: colors.secondary,
-  },
-  danger: {
-    backgroundColor: colors.danger,
-  },
-  outline: {
-    backgroundColor: 'transparent',
-    borderWidth: 1.5,
-    borderColor: colors.primary,
-  },
   disabled: {
     opacity: 0.55,
   },
@@ -96,11 +84,5 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     textAlign: 'center',
-  },
-  solidText: {
-    color: colors.white,
-  },
-  outlineText: {
-    color: colors.primary,
   },
 });

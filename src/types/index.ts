@@ -63,7 +63,7 @@ export interface SavedPlace {
   createdAt: number;
 }
 
-export type ChatMessageType = 'text' | 'image';
+export type ChatMessageType = 'text' | 'image' | 'audio';
 
 export interface ChatMessage {
   id: string;
@@ -71,9 +71,29 @@ export interface ChatMessage {
   type: ChatMessageType;
   text: string;
   imageUrl: string | null;
+  audioUrl: string | null;
+  audioDurationMs: number | null;
+  replyToId: string | null;
+  replyToText: string | null;
+  replyToSender: string | null;
+  reactions: Record<string, string[]>; // emoji -> array of uids
   readBy: string[];
   createdAt: number;
 }
+
+export interface MemoryItem {
+  id: string;
+  coupleId: string;
+  title: string;
+  caption: string;
+  memoryDate: string; // YYYY-MM-DD
+  imageUrl: string;
+  createdBy: string;
+  authorName: string;
+  createdAt: number;
+}
+
+export type ThemeMode = 'system' | 'light' | 'dark';
 
 export interface MoodOption {
   id: string;

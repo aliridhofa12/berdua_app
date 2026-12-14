@@ -485,7 +485,9 @@ export function subscribeToCoupleRealtimeNotifications(
             ? text
               ? `📷 ${text}`
               : '📷 Mengirim foto untukmu'
-            : text || 'Mengirim pesan baru';
+            : type === 'audio'
+              ? '🎤 Mengirim pesan suara'
+              : text || 'Mengirim pesan baru';
 
         void presentLocalNotificationAsync(getPartnerName(), body, {
           screen: 'Chat',
@@ -644,6 +646,38 @@ export function subscribeToCoupleRealtimeNotifications(
           {
             screen: 'Bareng',
             eventKey: `event:${createdBy}:${createdAt}`,
+          }
+        );
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'memories',
+        filter: `couple_id=eq.${coupleId}`,
+      },
+      (payload) => {
+        const row = payload.new as Record<string, unknown> | undefined;
+        if (!row) return;
+        const createdBy = String(row.created_by ?? '');
+        if (
+          !createdBy ||
+          createdBy === myUid ||
+          shouldSkipLocalInBackground()
+        ) {
+          return;
+        }
+        const title = String(row.title ?? '').trim();
+        const createdAt = String(row.created_at ?? Date.now());
+
+        void presentLocalNotificationAsync(
+          `Kenangan Baru dari ${getPartnerName()} 📸`,
+          title || 'Menambahkan foto ke Album Kenangan',
+          {
+            screen: 'Bareng',
+            eventKey: `memory:${createdBy}:${createdAt}`,
           }
         );
       }

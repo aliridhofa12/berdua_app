@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../context/AuthContext';
+import { useAppTheme } from '../context/ThemeContext';
 import { colors, radii, spacing } from '../theme/theme';
 import { Card } from './Card';
 import { PrimaryButton } from './PrimaryButton';
@@ -18,19 +19,47 @@ export function PairPromptCard({
   compact = false,
 }: PairPromptCardProps) {
   const { userProfile, openPairingScreen } = useAuth();
+  const { colors: themeColors } = useAppTheme();
 
   if (compact) {
     return (
-      <Card style={styles.compactCard}>
+      <Card
+        style={[
+          styles.compactCard,
+          {
+            backgroundColor: themeColors.surfaceAlt,
+            borderColor: themeColors.primaryLight,
+          },
+        ]}
+      >
         <View style={styles.compactRow}>
-          <View style={styles.compactIcon}>
-            <Ionicons name="link" size={20} color={colors.primary} />
+          <View
+            style={[
+              styles.compactIcon,
+              { backgroundColor: themeColors.surface },
+            ]}
+          >
+            <Ionicons name="link" size={20} color={themeColors.primary} />
           </View>
           <View style={styles.compactTextWrap}>
-            <Text style={styles.compactTitle}>{title}</Text>
-            <Text style={styles.compactDesc}>{description}</Text>
+            <Text style={[styles.compactTitle, { color: themeColors.text }]}>
+              {title}
+            </Text>
+            <Text
+              style={[
+                styles.compactDesc,
+                { color: themeColors.textSecondary },
+              ]}
+            >
+              {description}
+            </Text>
             {!!userProfile?.inviteCode && (
-              <Text style={styles.compactCode}>
+              <Text
+                style={[
+                  styles.compactCode,
+                  { color: themeColors.primaryDark },
+                ]}
+              >
                 Kode undanganmu: {userProfile.inviteCode}
               </Text>
             )}
@@ -47,15 +76,40 @@ export function PairPromptCard({
 
   return (
     <Card style={styles.fullCard}>
-      <View style={styles.fullIconWrap}>
-        <Ionicons name="heart-half" size={34} color={colors.primary} />
+      <View
+        style={[
+          styles.fullIconWrap,
+          { backgroundColor: themeColors.surfaceAlt },
+        ]}
+      >
+        <Ionicons name="heart-half" size={34} color={themeColors.primary} />
       </View>
-      <Text style={styles.fullTitle}>{title}</Text>
-      <Text style={styles.fullDesc}>{description}</Text>
+      <Text style={[styles.fullTitle, { color: themeColors.text }]}>
+        {title}
+      </Text>
+      <Text style={[styles.fullDesc, { color: themeColors.textSecondary }]}>
+        {description}
+      </Text>
       {!!userProfile?.inviteCode && (
-        <View style={styles.codePill}>
-          <Text style={styles.codePillLabel}>KODE UNDANGANMU</Text>
-          <Text style={styles.codePillValue}>{userProfile.inviteCode}</Text>
+        <View
+          style={[
+            styles.codePill,
+            {
+              backgroundColor: themeColors.surfaceAlt,
+              borderColor: themeColors.primary,
+            },
+          ]}
+        >
+          <Text
+            style={[styles.codePillLabel, { color: themeColors.textMuted }]}
+          >
+            KODE UNDANGANMU
+          </Text>
+          <Text
+            style={[styles.codePillValue, { color: themeColors.primaryDark }]}
+          >
+            {userProfile.inviteCode}
+          </Text>
         </View>
       )}
       <PrimaryButton

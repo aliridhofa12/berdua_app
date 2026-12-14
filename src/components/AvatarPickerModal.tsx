@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useAppTheme } from '../context/ThemeContext';
 import {
   AVATAR_PRESETS,
   parsePresetAvatar,
@@ -20,7 +21,7 @@ import {
   updateUserAvatar,
   uploadAvatarImage,
 } from '../services/authService';
-import { colors, radii, spacing } from '../theme/theme';
+import { AppColors, radii, spacing } from '../theme/theme';
 import { useResponsiveLayout } from '../utils/responsive';
 import { Avatar } from './Avatar';
 import { PrimaryButton } from './PrimaryButton';
@@ -43,6 +44,8 @@ export function AvatarPickerModal({
   onUpdated,
 }: AvatarPickerModalProps) {
   const [saving, setSaving] = useState(false);
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const currentPreset = parsePresetAvatar(currentAvatarUrl);
   const { gridColumns, modalSheetStyle } = useResponsiveLayout();
   const presetCardWidth = `${Math.floor(94 / gridColumns)}%` as const;
@@ -252,12 +255,13 @@ export function AvatarPickerModal({
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(35, 25, 45, 0.45)',
-    justifyContent: 'flex-end',
-  },
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: colors.backdrop,
+      justifyContent: 'flex-end',
+    },
   sheet: {
     backgroundColor: colors.surface,
     borderTopLeftRadius: radii.lg,

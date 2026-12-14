@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -19,7 +19,9 @@ import { Avatar } from '../../components/Avatar';
 import { AvatarPickerModal } from '../../components/AvatarPickerModal';
 import { Card } from '../../components/Card';
 import { PrimaryButton } from '../../components/PrimaryButton';
+import { useAppLock } from '../../context/AppLockContext';
 import { useAuth } from '../../context/AuthContext';
+import { useAppTheme } from '../../context/ThemeContext';
 import { logoutUser } from '../../services/authService';
 import {
   unpairCouple,
@@ -29,8 +31,14 @@ import {
   isBackgroundTrackingActive,
   setLocationSharingEnabled,
 } from '../../services/locationService';
+import { isR2StorageConfigured } from '../../services/mediaStorageService';
 import { presentLocalNotificationAsync } from '../../services/notificationService';
-import { colors, radii, spacing } from '../../theme/theme';
+import {
+  getEventRemindersEnabled,
+  setEventRemindersEnabled,
+} from '../../services/reminderService';
+import { AppColors, radii, spacing } from '../../theme/theme';
+import { ThemeMode } from '../../types';
 import {
   calculateDaysTogether,
   formatIndonesianDate,
@@ -50,6 +58,16 @@ export function ProfileScreen() {
     pushPermissionStatus,
     retryPushRegistration,
   } = useAuth();
+  const { colors, themeMode, setThemeMode } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const {
+    lockEnabled,
+    hasPin,
+    biometricAvailable,
+    setAppLockEnabled,
+    setPinCode,
+    clearPinCode,
+  } = useAppLock();
   const [bgActive, setBgActive] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [annivModalOpen, setAnnivModalOpen] = useState(false);
@@ -59,6 +77,10 @@ export function ProfileScreen() {
   const [savingAnniv, setSavingAnniv] = useState(false);
   const [unpairing, setUnpairing] = useState(false);
   const [retryingPush, setRetryingPush] = useState(false);
+  const [remindersEnabled, setRemindersEnabled] = useState(true);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const r2Configured = isR2StorageConfigured();
   const { insets, horizontalPadding, contentContainerStyle, dialogCardStyle } =
     useResponsiveLayout();
 
@@ -68,7 +90,49 @@ export function ProfileScreen() {
 
   useEffect(() => {
     isBackgroundTrackingActive().then(setBgActive);
+    getEventRemindersEnabled().then(setRemindersEnabled).catch(() => {});
   }, []);
+
+  const handleToggleAppLock = async (value: boolean) => {
+    if (value && !biometricAvailable && !hasPin) {
+      setPinInput('');
+      setPinModalOpen(true);
+      Alert.alert(
+        'Atur PIN 4 Digit',
+        'Karena biometrik belum tersedia di perangkat ini, buat PIN 4 digit terlebih dahulu untuk mengaktifkan Kunci Aplikasi.'
+      );
+      return;
+    }
+    await setAppLockEnabled(value);
+  };
+
+  const handleSavePin = async () => {
+    const cleaned = pinInput.trim();
+    if (!/^\d{4}$/.test(cleaned)) {
+      Alert.alert('PIN Tidak Valid', 'Masukkan tepat 4 digit angka (0-9).');
+      return;
+    }
+    await setPinCode(cleaned);
+    if (!lockEnabled) {
+      await setAppLockEnabled(true);
+    }
+    setPinModalOpen(false);
+    setPinInput('');
+    Alert.alert('PIN Tersimpan', 'Kunci aplikasi dengan PIN sudah aktif.');
+  };
+
+  const handleClearPin = async () => {
+    await clearPinCode();
+    if (!biometricAvailable && lockEnabled) {
+      await setAppLockEnabled(false);
+    }
+    Alert.alert('PIN Dihapus', 'PIN aplikasi telah dihapus.');
+  };
+
+  const handleToggleReminders = async (value: boolean) => {
+    setRemindersEnabled(value);
+    await setEventRemindersEnabled(value);
+  };
 
   const handleToggleSharing = async (value: boolean) => {
     if (!uid || !coupleId) return;
@@ -343,8 +407,8 @@ export function ProfileScreen() {
                 <Switch
                   value={sharingEnabled}
                   onValueChange={handleToggleSharing}
-                  trackColor={{ false: '#D5CED8', true: colors.primaryLight }}
-                  thumbColor={sharingEnabled ? colors.primary : '#F4F3F4'}
+                  trackColor={{ false: colors.border, true: colors.primaryLight }}
+                  thumbColor={sharingEnabled ? colors.primary : colors.surfaceAlt}
                 />
               </View>
 
@@ -420,6 +484,143 @@ export function ProfileScreen() {
           </View>
         </Card>
 
+        {/* Tampilan, Keamanan & Pengingat */}
+        <Card style={styles.card}>
+          <Text style={styles.sectionTitle}>Tampilan, Keamanan & Pengingat</Text>
+
+          <Text style={styles.rowTitle}>Tema Aplikasi</Text>
+          <View style={styles.themeRow}>
+            {(
+              [
+                { key: 'system', label: 'Otomatis', icon: 'phone-portrait-outline' },
+                { key: 'light', label: 'Terang', icon: 'sunny-outline' },
+                { key: 'dark', label: 'Gelap', icon: 'moon-outline' },
+              ] as {
+                key: ThemeMode;
+                label: string;
+                icon: keyof typeof Ionicons.glyphMap;
+              }[]
+            ).map((opt) => {
+              const active = themeMode === opt.key;
+              return (
+                <TouchableOpacity
+                  key={opt.key}
+                  onPress={() => setThemeMode(opt.key)}
+                  style={[styles.themeChip, active && styles.themeChipActive]}
+                >
+                  <Ionicons
+                    name={opt.icon}
+                    size={15}
+                    color={active ? colors.white : colors.textSecondary}
+                  />
+                  <Text
+                    style={[
+                      styles.themeChipText,
+                      active && styles.themeChipTextActive,
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <View style={styles.divider} />
+
+          <View style={styles.rowBetween}>
+            <View style={styles.rowTextWrap}>
+              <Text style={styles.rowTitle}>Kunci Aplikasi</Text>
+              <Text style={styles.rowSub}>
+                {biometricAvailable
+                  ? 'Gunakan sidik jari / biometrik HP atau PIN 4 digit'
+                  : hasPin
+                  ? 'Aktif dengan PIN 4 digit'
+                  : 'Lindungi chat & kenangan dengan PIN 4 digit'}
+              </Text>
+            </View>
+            <Switch
+              value={lockEnabled}
+              onValueChange={handleToggleAppLock}
+              trackColor={{ false: colors.border, true: colors.primaryLight }}
+              thumbColor={lockEnabled ? colors.primary : colors.surfaceAlt}
+            />
+          </View>
+
+          <View style={styles.pinActionRow}>
+            <TouchableOpacity
+              onPress={() => {
+                setPinInput('');
+                setPinModalOpen(true);
+              }}
+              style={styles.inlineLinkBtn}
+            >
+              <Ionicons
+                name="keypad-outline"
+                size={15}
+                color={colors.primary}
+              />
+              <Text style={styles.inlineLinkText}>
+                {hasPin ? 'Ubah PIN 4 Digit' : 'Atur PIN 4 Digit'}
+              </Text>
+            </TouchableOpacity>
+
+            {hasPin && (
+              <TouchableOpacity
+                onPress={handleClearPin}
+                style={styles.inlineLinkBtn}
+              >
+                <Text style={styles.inlineDangerText}>Hapus PIN</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          <View style={styles.divider} />
+
+          <View style={styles.rowBetween}>
+            <View style={styles.rowTextWrap}>
+              <Text style={styles.rowTitle}>Pengingat Tanggal Penting</Text>
+              <Text style={styles.rowSub}>
+                Notifikasi otomatis H-7, H-1, & Hari-H pukul 09:00
+              </Text>
+            </View>
+            <Switch
+              value={remindersEnabled}
+              onValueChange={handleToggleReminders}
+              trackColor={{ false: colors.border, true: colors.primaryLight }}
+              thumbColor={remindersEnabled ? colors.primary : colors.surfaceAlt}
+            />
+          </View>
+
+          <View style={styles.divider} />
+
+          <View style={styles.rowBetween}>
+            <View style={styles.rowTextWrap}>
+              <Text style={styles.rowTitle}>Penyimpanan Foto & Audio</Text>
+              <Text style={styles.rowSub}>
+                {r2Configured
+                  ? 'Terhubung ke Cloudflare R2 (10 GB Gratis)'
+                  : 'Mode Fallback Supabase Storage (Set Worker URL untuk R2)'}
+              </Text>
+            </View>
+            <View
+              style={[
+                styles.statusBadge,
+                r2Configured ? styles.statusBadgeReady : undefined,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.statusTag,
+                  r2Configured ? styles.statusReady : undefined,
+                ]}
+              >
+                {r2Configured ? 'R2 Aktif' : 'Supabase'}
+              </Text>
+            </View>
+          </View>
+        </Card>
+
         {/* Account Actions */}
         <Card style={styles.card}>
           {couple && (
@@ -488,11 +689,57 @@ export function ProfileScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      {/* Modal PIN 4 Digit */}
+      <Modal
+        visible={pinModalOpen}
+        transparent
+        statusBarTranslucent
+        animationType="fade"
+        onRequestClose={() => setPinModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          behavior="padding"
+          style={styles.modalBackdrop}
+        >
+          <View style={[styles.modalCard, dialogCardStyle]}>
+            <Text style={styles.modalTitle}>Atur PIN 4 Digit</Text>
+            <Text style={styles.modalSub}>
+              PIN ini digunakan untuk membuka kunci aplikasi Berdua sebagai
+              pengganti atau cadangan sidik jari.
+            </Text>
+            <TextInput
+              value={pinInput}
+              onChangeText={(v) => setPinInput(v.replace(/[^0-9]/g, '').slice(0, 4))}
+              placeholder="••••"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="number-pad"
+              secureTextEntry
+              maxLength={4}
+              style={[styles.input, styles.pinInput]}
+            />
+            <View style={styles.modalActions}>
+              <PrimaryButton
+                title="Batal"
+                variant="outline"
+                onPress={() => setPinModalOpen(false)}
+                style={styles.modalBtn}
+              />
+              <PrimaryButton
+                title="Simpan PIN"
+                onPress={handleSavePin}
+                style={styles.modalBtn}
+              />
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: colors.background,
@@ -609,7 +856,7 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(35, 25, 45, 0.45)',
+    backgroundColor: colors.backdrop,
     justifyContent: 'center',
     padding: spacing.lg,
   },
@@ -726,5 +973,64 @@ const styles = StyleSheet.create({
   },
   statusBadgeDenied: {
     backgroundColor: colors.dangerLight,
+  },
+  themeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  themeChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 9,
+    borderRadius: radii.sm,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  themeChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  themeChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textSecondary,
+  },
+  themeChipTextActive: {
+    color: colors.white,
+  },
+  pinActionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 4,
+    paddingBottom: 2,
+  },
+  inlineLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 4,
+  },
+  inlineLinkText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  inlineDangerText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.danger,
+  },
+  pinInput: {
+    textAlign: 'center',
+    letterSpacing: 10,
+    fontSize: 22,
+    fontWeight: '800',
   },
 });

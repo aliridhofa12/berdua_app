@@ -6,6 +6,7 @@ import React, { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
+import { useAppTheme } from '../context/ThemeContext';
 import {
   flushPendingNotificationNavigation,
   navigateToNotificationScreen,
@@ -18,7 +19,6 @@ import { MapScreen } from '../screens/map/MapScreen';
 import { PairingScreen } from '../screens/pairing/PairingScreen';
 import { ProfileScreen } from '../screens/profile/ProfileScreen';
 import { SharedScreen } from '../screens/shared/SharedScreen';
-import { colors } from '../theme/theme';
 import { AuthStackParamList, MainTabParamList } from '../types';
 
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
@@ -35,6 +35,7 @@ function AuthNavigator() {
 
 function MainTabNavigator() {
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
 
   useEffect(() => {
     flushPendingNotificationNavigation();
@@ -116,14 +117,15 @@ function MainTabNavigator() {
 
 export function RootNavigator() {
   const { authUser, userProfile, loading, hasSkippedPairing } = useAuth();
+  const { colors } = useAppTheme();
 
   if (loading) {
     return (
-      <View style={styles.splash}>
-        <View style={styles.logoCircle}>
+      <View style={[styles.splash, { backgroundColor: colors.background }]}>
+        <View style={[styles.logoCircle, { backgroundColor: colors.primary }]}>
           <Ionicons name="heart" size={38} color={colors.white} />
         </View>
-        <Text style={styles.brand}>Berdua</Text>
+        <Text style={[styles.brand, { color: colors.text }]}>Berdua</Text>
         <ActivityIndicator
           size="small"
           color={colors.primary}
@@ -147,7 +149,6 @@ export function RootNavigator() {
 const styles = StyleSheet.create({
   splash: {
     flex: 1,
-    backgroundColor: colors.background,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -155,7 +156,6 @@ const styles = StyleSheet.create({
     width: 76,
     height: 76,
     borderRadius: 38,
-    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 14,
@@ -163,7 +163,6 @@ const styles = StyleSheet.create({
   brand: {
     fontSize: 26,
     fontWeight: '800',
-    color: colors.text,
   },
   loader: {
     marginTop: 16,

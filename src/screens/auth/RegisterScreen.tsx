@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   ScrollView,
@@ -15,8 +15,9 @@ import { Card } from '../../components/Card';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { SetupRequiredBanner } from '../../components/SetupRequiredBanner';
 import { useAuth } from '../../context/AuthContext';
+import { useAppTheme } from '../../context/ThemeContext';
 import { mapAuthError, registerWithEmail } from '../../services/authService';
-import { colors, radii, spacing } from '../../theme/theme';
+import { AppColors, radii, spacing } from '../../theme/theme';
 import { AuthStackParamList } from '../../types';
 import { useResponsiveLayout } from '../../utils/responsive';
 
@@ -24,6 +25,8 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'Register'>;
 
 export function RegisterScreen({ navigation }: Props) {
   const { isSupabaseConfigured } = useAuth();
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { authContainerStyle, horizontalPadding } = useResponsiveLayout();
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
@@ -139,7 +142,8 @@ export function RegisterScreen({ navigation }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: colors.background,

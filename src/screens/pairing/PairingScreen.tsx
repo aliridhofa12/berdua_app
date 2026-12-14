@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -16,13 +16,16 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Card } from '../../components/Card';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { useAuth } from '../../context/AuthContext';
+import { useAppTheme } from '../../context/ThemeContext';
 import { logoutUser } from '../../services/authService';
 import { pairWithInviteCode } from '../../services/coupleService';
-import { colors, radii, spacing } from '../../theme/theme';
+import { AppColors, radii, spacing } from '../../theme/theme';
 import { useResponsiveLayout } from '../../utils/responsive';
 
 export function PairingScreen() {
   const { authUser, userProfile, skipPairing, refreshProfile } = useAuth();
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { authContainerStyle, horizontalPadding } = useResponsiveLayout();
   const [partnerCode, setPartnerCode] = useState('');
   const [loading, setLoading] = useState(false);
@@ -156,7 +159,8 @@ export function PairingScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: colors.background,

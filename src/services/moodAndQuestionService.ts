@@ -216,3 +216,46 @@ export async function submitDailyAnswer(
     { screen: 'Beranda', eventKey: `daily:${uid}:${answeredAt}` }
   );
 }
+
+/**
+ * Mengambil riwayat Pertanyaan Harian dan jawaban pasangan yang pernah diisi,
+ * dikelompokkan per tanggal terbaru terlebih dahulu.
+ */
+export async function fetchDailyAnswerHistory(
+  coupleId: string,
+  limitRows: number = 200
+): Promise<DailyAnswerDoc[]> {
+  const { data, error } = await supabase
+    .from('daily_answers')
+    .select('*')
+    .eq('couple_id', coupleId)
+    .order('date_key', { ascending: false })
+    .order('answered_at', { ascending: false })
+    .limit(limitRows);
+
+  if (error || !data) {
+    throw error ?? new Error('Gagal memuat arsip pertanyaan harian.');
+  }
+
+  const byDate = new Map<string, DailyAnswerDoc>();
+  for (const row of data as DailyAnswerRow[]) {
+    const existing = byDate.get(row.date_key);
+    const answerItem: DailyAnswerItem = {
+      text: row.answer_text,
+      answeredAt: Number(row.answered_at),
+    };
+
+    if (!existing) {
+      byDate.set(row.date_key, {
+        dateKey: row.date_key,
+        questionId: row.question_id,
+        questionText: row.question_text,
+        answers: { [row.uid]: answerItem },
+      });
+    } else {
+      existing.answers[row.uid] = answerItem;
+    }
+  }
+
+  return Array.from(byDate.values());
+}

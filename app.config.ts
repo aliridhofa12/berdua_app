@@ -32,14 +32,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     version: '1.0.0',
     orientation: 'portrait',
     icon: './assets/icon.png',
-    userInterfaceStyle: 'light',
+    userInterfaceStyle: 'automatic',
     ios: {
       supportsTablet: true,
       bundleIdentifier: 'com.berdua.coupleapp',
     },
     android: {
       package: 'com.berdua.coupleapp',
-      versionCode: 9,
+      versionCode: 10,
       softwareKeyboardLayoutMode: 'resize',
       ...(googleServicesFile ? { googleServicesFile } : {}),
       adaptiveIcon: {
@@ -64,6 +64,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         'CAMERA',
         'READ_MEDIA_IMAGES',
         'POST_NOTIFICATIONS',
+        'RECORD_AUDIO',
+        'USE_BIOMETRIC',
       ],
     },
     web: {
@@ -96,6 +98,21 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         {
           color: '#E85D75',
           defaultChannel: 'berdua-default',
+        },
+      ],
+      [
+        'expo-audio',
+        {
+          microphonePermission:
+            'Izinkan Berdua menggunakan mikrofon untuk mengirim pesan suara ke pasanganmu.',
+          recordAudioAndroid: true,
+        },
+      ],
+      [
+        'expo-local-authentication',
+        {
+          faceIDPermission:
+            'Izinkan Berdua memakai biometrik untuk mengunci aplikasi.',
         },
       ],
       [

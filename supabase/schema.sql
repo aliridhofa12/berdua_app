@@ -80,17 +80,48 @@ create table if not exists public.location_history (
 create index if not exists idx_location_history_couple_uid_time
   on public.location_history (couple_id, uid, recorded_at desc);
 
--- 5. Tabel Messages (chat privat teks & foto)
+-- 5. Tabel Messages (chat privat teks, foto, & voice note + reply + reaksi)
 create table if not exists public.messages (
   id uuid primary key default gen_random_uuid(),
   couple_id uuid not null references public.couples(id) on delete cascade,
   sender_id uuid not null references auth.users(id) on delete cascade,
-  type text not null default 'text' check (type in ('text', 'image')),
+  type text not null default 'text' check (type in ('text', 'image', 'audio')),
   text text not null default '',
   image_url text,
+  audio_url text,
+  audio_duration_ms integer,
+  reply_to_id uuid,
+  reply_to_text text,
+  reply_to_sender text,
+  reactions jsonb not null default '{}'::jsonb,
   read_by uuid[] not null default '{}',
   created_at bigint not null
 );
+
+alter table public.messages add column if not exists audio_url text;
+alter table public.messages add column if not exists audio_duration_ms integer;
+alter table public.messages add column if not exists reply_to_id uuid;
+alter table public.messages add column if not exists reply_to_text text;
+alter table public.messages add column if not exists reply_to_sender text;
+alter table public.messages add column if not exists reactions jsonb not null default '{}'::jsonb;
+
+do $$
+declare
+  cname text;
+begin
+  select conname into cname
+  from pg_constraint
+  where conrelid = 'public.messages'::regclass
+    and contype = 'c'
+    and pg_get_constraintdef(oid) like '%type%';
+  if cname is not null then
+    execute format('alter table public.messages drop constraint %I', cname);
+  end if;
+  alter table public.messages
+    add constraint messages_type_check check (type in ('text', 'image', 'audio'));
+exception
+  when duplicate_object then null;
+end $$;
 
 create index if not exists idx_messages_couple_created
   on public.messages (couple_id, created_at desc);
@@ -187,6 +218,22 @@ create table if not exists public.saved_places (
 create index if not exists idx_saved_places_couple_id
   on public.saved_places(couple_id, created_at desc);
 
+-- 12. Tabel Memories (Album Kenangan Berdua)
+create table if not exists public.memories (
+  id uuid primary key default gen_random_uuid(),
+  couple_id uuid not null references public.couples(id) on delete cascade,
+  title text not null,
+  caption text not null default '',
+  memory_date text not null,
+  image_url text not null,
+  created_by uuid not null references auth.users(id) on delete cascade,
+  author_name text not null,
+  created_at bigint not null
+);
+
+create index if not exists idx_memories_couple_date
+  on public.memories(couple_id, memory_date desc, created_at desc);
+
 -- ============================================================================
 -- Trigger otomatis membuat profil saat user baru mendaftar
 -- ============================================================================
@@ -274,6 +321,7 @@ alter table public.bucket_items enable row level security;
 alter table public.events enable row level security;
 alter table public.location_history enable row level security;
 alter table public.saved_places enable row level security;
+alter table public.memories enable row level security;
 
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on
@@ -287,7 +335,8 @@ grant select, insert, update, delete on
   public.bucket_items,
   public.events,
   public.location_history,
-  public.saved_places
+  public.saved_places,
+  public.memories
 to authenticated;
 
 -- Policies: profiles
@@ -381,6 +430,13 @@ create policy "location_history_couple_member"
 drop policy if exists "saved_places_couple_member" on public.saved_places;
 create policy "saved_places_couple_member"
   on public.saved_places for all
+  to authenticated
+  using (public.is_couple_member(couple_id))
+  with check (public.is_couple_member(couple_id));
+
+drop policy if exists "memories_couple_member" on public.memories;
+create policy "memories_couple_member"
+  on public.memories for all
   to authenticated
   using (public.is_couple_member(couple_id))
   with check (public.is_couple_member(couple_id));
@@ -549,6 +605,7 @@ alter table public.notes replica identity full;
 alter table public.bucket_items replica identity full;
 alter table public.events replica identity full;
 alter table public.saved_places replica identity full;
+alter table public.memories replica identity full;
 
 do $$
 declare
@@ -564,7 +621,8 @@ declare
     'bucket_items',
     'events',
     'location_history',
-    'saved_places'
+    'saved_places',
+    'memories'
   ];
 begin
   foreach tbl in array tables loop
@@ -577,17 +635,19 @@ begin
 end $$;
 
 -- ============================================================================
--- Storage Bucket & Policy untuk Foto Chat
+-- Storage Bucket & Policy untuk Foto & Voice Note Chat (Fallback jika R2 belum aktif)
 -- ============================================================================
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'chat-photos',
   'chat-photos',
   true,
-  10485760,
-  array['image/jpeg', 'image/png', 'image/webp']
+  15728640,
+  array['image/jpeg', 'image/png', 'image/webp', 'audio/mp4', 'audio/mpeg', 'audio/m4a', 'audio/aac', 'audio/x-m4a']
 )
-on conflict (id) do nothing;
+on conflict (id) do update
+  set file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists "chat_photos_public_read" on storage.objects;
 create policy "chat_photos_public_read"

@@ -5,6 +5,7 @@ import {
   clearBackgroundTrackingContext,
   stopBackgroundTracking,
 } from './locationService';
+import { uploadMediaFile } from './mediaStorageService';
 
 export function mapAuthError(error: unknown): string {
   const message =
@@ -198,23 +199,16 @@ export async function uploadAvatarImage(
   uid: string,
   localUri: string
 ): Promise<string> {
-  const response = await fetch(localUri);
-  const arrayBuffer = await response.arrayBuffer();
-  const filePath = `${uid}/avatar_${Date.now()}.jpg`;
-
-  const { error } = await supabase.storage
-    .from('avatars')
-    .upload(filePath, arrayBuffer, {
-      contentType: 'image/jpeg',
-      upsert: true,
-    });
-
-  if (error) {
-    throw error;
-  }
-
-  const { data } = supabase.storage.from('avatars').getPublicUrl(filePath);
-  return data.publicUrl;
+  const { url } = await uploadMediaFile({
+    localUri,
+    folder: 'avatars',
+    ownerId: uid,
+    contentType: 'image/jpeg',
+    extension: 'jpg',
+    compressImage: true,
+    maxWidth: 512,
+  });
+  return url;
 }
 
 export async function updateUserAvatar(

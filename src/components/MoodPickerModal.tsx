@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -9,8 +9,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useAppTheme } from '../context/ThemeContext';
 import { MOOD_OPTIONS } from '../data/dailyQuestions';
-import { colors, radii, spacing } from '../theme/theme';
+import { AppColors, radii, spacing } from '../theme/theme';
 import { MoodOption } from '../types';
 import { useResponsiveLayout } from '../utils/responsive';
 import { PrimaryButton } from './PrimaryButton';
@@ -29,6 +30,8 @@ export function MoodPickerModal({
   const [selected, setSelected] = useState<MoodOption>(MOOD_OPTIONS[0]);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { gridColumns, modalSheetStyle } = useResponsiveLayout();
   const moodItemWidth = `${Math.floor(94 / gridColumns)}%` as const;
 
@@ -121,12 +124,13 @@ export function MoodPickerModal({
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(35, 25, 45, 0.45)',
-    justifyContent: 'flex-end',
-  },
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: colors.backdrop,
+      justifyContent: 'flex-end',
+    },
   sheet: {
     backgroundColor: colors.surface,
     borderTopLeftRadius: radii.lg,

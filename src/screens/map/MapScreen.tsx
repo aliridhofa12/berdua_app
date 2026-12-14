@@ -37,6 +37,7 @@ import { SavedPlacesModal } from '../../components/SavedPlacesModal';
 import { SetupRequiredBanner } from '../../components/SetupRequiredBanner';
 import { TravelHistoryModal } from '../../components/TravelHistoryModal';
 import { useAuth } from '../../context/AuthContext';
+import { useAppTheme } from '../../context/ThemeContext';
 import { reverseGeocodeArea } from '../../services/geocodingService';
 import {
   isBackgroundTrackingActive,
@@ -54,7 +55,7 @@ import {
   findMatchingSavedPlace,
   subscribeToSavedPlaces,
 } from '../../services/savedPlacesService';
-import { cardShadow, colors, radii, spacing } from '../../theme/theme';
+import { AppColors, cardShadow, radii, spacing } from '../../theme/theme';
 import { LocationHistoryPoint, SavedPlace } from '../../types';
 import { formatClockTime } from '../../utils/date';
 import {
@@ -111,6 +112,8 @@ export function MapScreen() {
     setFastMode,
     isGoogleMapsConfigured,
   } = useAuth();
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const mapRef = useRef<MapView | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -1120,8 +1123,8 @@ export function MapScreen() {
                 <Switch
                   value={sharingEnabled}
                   onValueChange={handleToggleSharing}
-                  trackColor={{ false: '#D5CED8', true: colors.primaryLight }}
-                  thumbColor={sharingEnabled ? colors.primary : '#F4F3F4'}
+                  trackColor={{ false: colors.border, true: colors.primaryLight }}
+                  thumbColor={sharingEnabled ? colors.primary : colors.surfaceAlt}
                 />
               </View>
 
@@ -1137,8 +1140,8 @@ export function MapScreen() {
                 <Switch
                   value={bgTrackingEnabled}
                   onValueChange={handleToggleBackground}
-                  trackColor={{ false: '#D5CED8', true: colors.secondaryLight }}
-                  thumbColor={bgTrackingEnabled ? colors.secondary : '#F4F3F4'}
+                  trackColor={{ false: colors.border, true: colors.secondaryLight }}
+                  thumbColor={bgTrackingEnabled ? colors.secondary : colors.surfaceAlt}
                 />
               </View>
 
@@ -1347,7 +1350,8 @@ export function MapScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: colors.background,
@@ -1651,7 +1655,7 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(35, 25, 45, 0.45)',
+    backgroundColor: colors.backdrop,
     justifyContent: 'center',
     padding: spacing.lg,
   },

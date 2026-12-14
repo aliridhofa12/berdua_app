@@ -16,11 +16,15 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Avatar } from '../../components/Avatar';
 import { Card } from '../../components/Card';
+import { DailyArchiveModal } from '../../components/DailyArchiveModal';
 import { MoodPickerModal } from '../../components/MoodPickerModal';
 import { PairPromptCard } from '../../components/PairPromptCard';
 import { PrimaryButton } from '../../components/PrimaryButton';
+import { SpinWheelModal } from '../../components/SpinWheelModal';
 import { useAuth } from '../../context/AuthContext';
+import { useAppTheme } from '../../context/ThemeContext';
 import { getDailyQuestionForDate } from '../../data/dailyQuestions';
+import { sendTextMessage } from '../../services/chatService';
 import { updateAnniversaryDate } from '../../services/coupleService';
 import {
   setMyMood,
@@ -29,8 +33,9 @@ import {
   subscribeToMoods,
 } from '../../services/moodAndQuestionService';
 import { sendMissYouNotification } from '../../services/notificationService';
+import { syncEventReminders } from '../../services/reminderService';
 import { subscribeToEvents } from '../../services/sharedService';
-import { colors, radii, spacing } from '../../theme/theme';
+import { AppColors, radii, spacing } from '../../theme/theme';
 import {
   DailyAnswerDoc,
   ImportantEvent,
@@ -75,6 +80,11 @@ export function HomeScreen() {
   const [annivModalVisible, setAnnivModalVisible] = useState(false);
   const [annivInput, setAnnivInput] = useState('');
   const [savingAnniv, setSavingAnniv] = useState(false);
+  const [spinModalVisible, setSpinModalVisible] = useState(false);
+  const [archiveModalOpen, setArchiveModalOpen] = useState(false);
+
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const {
     insets,
@@ -104,6 +114,11 @@ export function HomeScreen() {
       unsubEvents();
     };
   }, [coupleId, todayKey]);
+
+  useEffect(() => {
+    if (!coupleId) return;
+    syncEventReminders(events, couple?.anniversaryDate).catch(() => {});
+  }, [coupleId, couple?.anniversaryDate, events]);
 
   const myMood = uid ? moods[uid] : undefined;
   const partnerMood = partnerId ? moods[partnerId] : undefined;
@@ -227,6 +242,21 @@ export function HomeScreen() {
     } finally {
       setSavingAnniv(false);
     }
+  };
+
+  const handleSendSpinResultToChat = async (resultText: string) => {
+    if (!coupleId || !uid) {
+      promptPairAlert('Kirim Hasil Roda ke Chat');
+      return;
+    }
+    await sendTextMessage(
+      coupleId,
+      uid,
+      `🎲 Hasil Roda Pilihan: ${resultText}`,
+      partnerProfile?.expoPushToken,
+      userProfile?.displayName
+    );
+    Alert.alert('Terkirim', `Hasil "${resultText}" berhasil dikirim ke Chat.`);
   };
 
   return (
@@ -475,10 +505,23 @@ export function HomeScreen() {
 
         {/* Pertanyaan Harian Pasangan */}
         <Card style={styles.sectionCard}>
-          <View style={styles.questionBadge}>
-            <Text style={styles.questionBadgeText}>
-              PERTANYAAN HARIAN • {todayQuestion.category.toUpperCase()}
-            </Text>
+          <View style={styles.cardHeader}>
+            <View style={[styles.questionBadge, { marginBottom: 0 }]}>
+              <Text style={styles.questionBadgeText}>
+                PERTANYAAN HARIAN • {todayQuestion.category.toUpperCase()}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => {
+                if (!coupleId) {
+                  promptPairAlert('Arsip Pertanyaan Harian');
+                  return;
+                }
+                setArchiveModalOpen(true);
+              }}
+            >
+              <Text style={styles.linkText}>Lihat Arsip →</Text>
+            </TouchableOpacity>
           </View>
           <Text style={styles.questionText}>{todayQuestion.text}</Text>
 
@@ -519,6 +562,29 @@ export function HomeScreen() {
           )}
         </Card>
 
+        {/* Spin the Wheel */}
+        <Card style={styles.sectionCard}>
+          <View style={styles.spinCardRow}>
+            <View style={styles.spinIconWrap}>
+              <Text style={styles.spinEmoji}>🎡</Text>
+            </View>
+            <View style={styles.spinTextCol}>
+              <Text style={styles.cardTitle}>Bingung Mau Makan / Ngapain?</Text>
+              <Text style={styles.spinSub}>
+                Putar roda pilihan acak berdua dan kirim hasilnya ke chat.
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => setSpinModalVisible(true)}
+              activeOpacity={0.85}
+              style={styles.spinLaunchBtn}
+            >
+              <Ionicons name="dice-outline" size={16} color={colors.white} />
+              <Text style={styles.spinLaunchText}>Putar</Text>
+            </TouchableOpacity>
+          </View>
+        </Card>
+
         {/* Upcoming Dates Preview */}
         <Card style={styles.sectionCard}>
           <View style={styles.cardHeader}>
@@ -557,6 +623,24 @@ export function HomeScreen() {
         onClose={() => setMoodModalVisible(false)}
         onSelect={handleSaveMood}
       />
+
+      <SpinWheelModal
+        visible={spinModalVisible}
+        onClose={() => setSpinModalVisible(false)}
+        onSendToChat={coupleId ? handleSendSpinResultToChat : undefined}
+      />
+
+      {coupleId && (
+        <DailyArchiveModal
+          visible={archiveModalOpen}
+          coupleId={coupleId}
+          myUid={uid}
+          partnerUid={partnerId}
+          myName={userProfile?.displayName ?? 'Kamu'}
+          partnerName={partnerProfile?.displayName ?? 'Pasangan'}
+          onClose={() => setArchiveModalOpen(false)}
+        />
+      )}
 
       <Modal
         visible={annivModalVisible}
@@ -602,7 +686,8 @@ export function HomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: colors.background,
@@ -706,7 +791,7 @@ const styles = StyleSheet.create({
   editIconBtn: {
     padding: 8,
     borderRadius: radii.full,
-    backgroundColor: colors.white,
+    backgroundColor: colors.surface,
   },
   sectionCard: {
     marginBottom: spacing.md,
@@ -890,9 +975,48 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(35, 25, 45, 0.45)',
+    backgroundColor: colors.backdrop,
     justifyContent: 'center',
     padding: spacing.lg,
+  },
+  spinCardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  spinIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  spinEmoji: {
+    fontSize: 22,
+  },
+  spinTextCol: {
+    flex: 1,
+  },
+  spinSub: {
+    fontSize: 12,
+    color: colors.textSecondary,
+    marginTop: 2,
+    lineHeight: 17,
+  },
+  spinLaunchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.secondary,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: radii.full,
+  },
+  spinLaunchText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.white,
   },
   modalCard: {
     backgroundColor: colors.surface,

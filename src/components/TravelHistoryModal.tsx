@@ -10,7 +10,8 @@ import {
   View,
 } from 'react-native';
 import { fetchLocationHistory } from '../services/locationService';
-import { colors, radii, spacing } from '../theme/theme';
+import { useAppTheme } from '../context/ThemeContext';
+import { AppColors, radii, spacing } from '../theme/theme';
 import { LocationHistoryPoint } from '../types';
 import {
   formatClockTime,
@@ -59,6 +60,8 @@ export function TravelHistoryModal({
   const [expandedTripId, setExpandedTripId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { modalSheetStyle, insets } = useResponsiveLayout();
 
   const activeUid = owner === 'partner' ? partnerUid : myUid;
@@ -391,12 +394,13 @@ export function TravelHistoryModal({
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(35, 25, 45, 0.45)',
-    justifyContent: 'flex-end',
-  },
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: colors.backdrop,
+      justifyContent: 'flex-end',
+    },
   sheet: {
     backgroundColor: colors.surface,
     borderTopLeftRadius: radii.lg,

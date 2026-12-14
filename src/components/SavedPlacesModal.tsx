@@ -15,7 +15,8 @@ import {
   createSavedPlace,
   deleteSavedPlace,
 } from '../services/savedPlacesService';
-import { colors, radii, spacing } from '../theme/theme';
+import { useAppTheme } from '../context/ThemeContext';
+import { AppColors, radii, spacing } from '../theme/theme';
 import { SavedPlace } from '../types';
 import { useResponsiveLayout } from '../utils/responsive';
 import { PrimaryButton } from './PrimaryButton';
@@ -53,6 +54,8 @@ export function SavedPlacesModal({
   const [radiusMeters, setRadiusMeters] = useState(150);
   const [source, setSource] = useState<CoordinateSource>('mine');
   const [saving, setSaving] = useState(false);
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { modalSheetStyle } = useResponsiveLayout();
 
   const selectedCoord = useMemo(() => {
@@ -320,12 +323,13 @@ export function SavedPlacesModal({
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(35, 25, 45, 0.45)',
-    justifyContent: 'flex-end',
-  },
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: colors.backdrop,
+      justifyContent: 'flex-end',
+    },
   sheet: {
     backgroundColor: colors.surface,
     borderTopLeftRadius: radii.lg,
