@@ -4,6 +4,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import * as Notifications from 'expo-notifications';
 import React, { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
 import {
   flushPendingNotificationNavigation,
@@ -33,6 +34,8 @@ function AuthNavigator() {
 }
 
 function MainTabNavigator() {
+  const insets = useSafeAreaInsets();
+
   useEffect(() => {
     flushPendingNotificationNavigation();
 
@@ -71,8 +74,8 @@ function MainTabNavigator() {
         tabBarStyle: {
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
-          height: 62,
-          paddingBottom: 8,
+          height: 58 + insets.bottom,
+          paddingBottom: Math.max(8, insets.bottom),
           paddingTop: 6,
         },
         tabBarLabelStyle: {

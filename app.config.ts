@@ -39,7 +39,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     android: {
       package: 'com.berdua.coupleapp',
-      versionCode: 8,
+      versionCode: 9,
       softwareKeyboardLayoutMode: 'resize',
       ...(googleServicesFile ? { googleServicesFile } : {}),
       adaptiveIcon: {

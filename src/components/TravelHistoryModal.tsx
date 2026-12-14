@@ -23,6 +23,7 @@ import {
   formatDurationMinutes,
   segmentLocationHistoryIntoTrips,
 } from '../utils/trips';
+import { useResponsiveLayout } from '../utils/responsive';
 import { EmptyState } from './EmptyState';
 import { PrimaryButton } from './PrimaryButton';
 
@@ -58,6 +59,7 @@ export function TravelHistoryModal({
   const [expandedTripId, setExpandedTripId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const { modalSheetStyle, insets } = useResponsiveLayout();
 
   const activeUid = owner === 'partner' ? partnerUid : myUid;
   const activeName = owner === 'partner' ? partnerName : myName;
@@ -132,7 +134,14 @@ export function TravelHistoryModal({
       onRequestClose={onClose}
     >
       <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+        <View
+          style={[
+            styles.sheet,
+            modalSheetStyle,
+            { paddingBottom: Math.max(spacing.md, insets.bottom + spacing.xs) },
+          ]}
+        >
+          <View style={styles.sheetHandle} />
           <View style={styles.headerRow}>
             <View style={styles.headerTextWrap}>
               <Text style={styles.title}>Riwayat Perjalanan</Text>
@@ -394,6 +403,14 @@ const styles = StyleSheet.create({
     borderTopRightRadius: radii.lg,
     padding: spacing.lg,
     height: '84%',
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.border,
+    alignSelf: 'center',
+    marginBottom: 12,
   },
   headerRow: {
     flexDirection: 'row',

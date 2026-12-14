@@ -44,6 +44,7 @@ import {
   getTodayDateKey,
   isValidDateKey,
 } from '../../utils/date';
+import { useResponsiveLayout } from '../../utils/responsive';
 
 type Segment = 'notes' | 'bucket' | 'calendar';
 type BucketFilter = 'all' | 'pending' | 'completed';
@@ -58,6 +59,12 @@ const BUCKET_CATEGORIES: BucketCategory[] = [
 export function SharedScreen() {
   const { authUser, userProfile, partnerProfile, couple, openPairingScreen } =
     useAuth();
+  const {
+    insets,
+    horizontalPadding,
+    contentContainerStyle,
+    modalSheetStyle,
+  } = useResponsiveLayout();
   const [segment, setSegment] = useState<Segment>('notes');
   const [bucketFilter, setBucketFilter] = useState<BucketFilter>('all');
 
@@ -304,16 +311,32 @@ export function SharedScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <View style={styles.header}>
+      <View
+        style={[
+          styles.header,
+          contentContainerStyle,
+          { paddingHorizontal: horizontalPadding },
+        ]}
+      >
         <Text style={styles.title}>Ruang Bareng</Text>
-        <TouchableOpacity onPress={handleAddAction} style={styles.addBtn}>
+        <TouchableOpacity
+          onPress={handleAddAction}
+          activeOpacity={0.82}
+          style={styles.addBtn}
+        >
           <Ionicons name="add" size={20} color={colors.white} />
           <Text style={styles.addBtnText}>Tambah</Text>
         </TouchableOpacity>
       </View>
 
       {/* Segmented Control */}
-      <View style={styles.segmentBar}>
+      <View
+        style={[
+          styles.segmentBar,
+          contentContainerStyle,
+          { paddingHorizontal: 4, width: undefined, marginHorizontal: horizontalPadding },
+        ]}
+      >
         {(
           [
             { key: 'notes', label: 'Catatan' },
@@ -341,7 +364,17 @@ export function SharedScreen() {
         })}
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scroll,
+          contentContainerStyle,
+          {
+            paddingHorizontal: horizontalPadding,
+            paddingBottom: spacing.xl + insets.bottom,
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         {!couple ? (
           <PairPromptCard description="Catatan bareng, Bucket List, dan Kalender tanggal penting otomatis tersinkron setelah terhubung dengan pasangan." />
         ) : null}
@@ -576,7 +609,8 @@ export function SharedScreen() {
           behavior="padding"
           style={styles.modalBackdrop}
         >
-          <View style={styles.modalCard}>
+          <View style={[styles.modalCard, modalSheetStyle]}>
+            <View style={styles.sheetHandle} />
             <ScrollView
               keyboardShouldPersistTaps="handled"
               bounces={false}
@@ -645,7 +679,8 @@ export function SharedScreen() {
           behavior="padding"
           style={styles.modalBackdrop}
         >
-          <View style={styles.modalCard}>
+          <View style={[styles.modalCard, modalSheetStyle]}>
+            <View style={styles.sheetHandle} />
             <ScrollView
               keyboardShouldPersistTaps="handled"
               bounces={false}
@@ -712,7 +747,8 @@ export function SharedScreen() {
           behavior="padding"
           style={styles.modalBackdrop}
         >
-          <View style={styles.modalCard}>
+          <View style={[styles.modalCard, modalSheetStyle]}>
+            <View style={styles.sheetHandle} />
             <ScrollView
               keyboardShouldPersistTaps="handled"
               bounces={false}
@@ -865,12 +901,15 @@ const styles = StyleSheet.create({
   },
   filterRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
     marginBottom: spacing.md,
   },
   filterChip: {
     flex: 1,
+    minWidth: 90,
     paddingVertical: 8,
+    paddingHorizontal: 8,
     borderRadius: radii.full,
     backgroundColor: colors.surface,
     borderWidth: 1,
@@ -983,6 +1022,14 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: radii.lg,
     borderTopRightRadius: radii.lg,
     padding: spacing.lg,
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.border,
+    alignSelf: 'center',
+    marginBottom: 12,
   },
   modalTitle: {
     fontSize: 18,

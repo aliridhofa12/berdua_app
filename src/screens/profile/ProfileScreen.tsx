@@ -37,6 +37,7 @@ import {
   getTodayDateKey,
   isValidDateKey,
 } from '../../utils/date';
+import { useResponsiveLayout } from '../../utils/responsive';
 
 export function ProfileScreen() {
   const {
@@ -58,6 +59,8 @@ export function ProfileScreen() {
   const [savingAnniv, setSavingAnniv] = useState(false);
   const [unpairing, setUnpairing] = useState(false);
   const [retryingPush, setRetryingPush] = useState(false);
+  const { insets, horizontalPadding, contentContainerStyle, dialogCardStyle } =
+    useResponsiveLayout();
 
   const uid = authUser?.id ?? '';
   const coupleId = couple?.id ?? '';
@@ -178,7 +181,17 @@ export function ProfileScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scroll,
+          contentContainerStyle,
+          {
+            paddingHorizontal: horizontalPadding,
+            paddingBottom: spacing.xl + insets.bottom,
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         <Text style={styles.screenTitle}>Profil & Pengaturan</Text>
 
         {/* Couple Card */}
@@ -348,32 +361,43 @@ export function ProfileScreen() {
             </>
           )}
 
-          <View style={styles.rowBetween}>
-            <View style={styles.rowTextWrap}>
+          <View style={styles.notifSection}>
+            <View style={styles.notifHeaderRow}>
               <Text style={styles.rowTitle}>Notifikasi</Text>
-              <Text style={styles.rowSub}>
-                {userProfile?.expoPushToken
-                  ? 'Push & notifikasi realtime aktif meski aplikasi ditutup'
-                  : pushPermissionStatus === 'denied'
-                    ? 'Izin notifikasi ditolak di pengaturan perangkat'
-                    : 'Notifikasi realtime aktif saat aplikasi berjalan (butuh FCM untuk saat app ditutup)'}
-              </Text>
+              <View
+                style={[
+                  styles.statusBadge,
+                  userProfile?.expoPushToken
+                    ? styles.statusBadgeReady
+                    : pushPermissionStatus === 'denied'
+                      ? styles.statusBadgeDenied
+                      : undefined,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.statusTag,
+                    userProfile?.expoPushToken
+                      ? styles.statusReady
+                      : pushPermissionStatus === 'denied'
+                        ? styles.statusDenied
+                        : undefined,
+                  ]}
+                >
+                  {userProfile?.expoPushToken
+                    ? 'Aktif (Push + Realtime)'
+                    : pushPermissionStatus === 'denied'
+                      ? 'Izin Ditolak'
+                      : 'Realtime Lokal (Butuh FCM)'}
+                </Text>
+              </View>
             </View>
-            <Text
-              style={[
-                styles.statusTag,
-                userProfile?.expoPushToken
-                  ? styles.statusReady
-                  : pushPermissionStatus === 'denied'
-                    ? styles.statusDenied
-                    : undefined,
-              ]}
-            >
+            <Text style={styles.rowSub}>
               {userProfile?.expoPushToken
-                ? 'Aktif (Push + Realtime)'
+                ? 'Push & notifikasi realtime aktif meski aplikasi ditutup'
                 : pushPermissionStatus === 'denied'
-                  ? 'Izin Ditolak'
-                  : 'Realtime Lokal (Butuh FCM)'}
+                  ? 'Izin notifikasi ditolak di pengaturan perangkat'
+                  : 'Notifikasi realtime aktif saat aplikasi berjalan (butuh FCM untuk saat app ditutup)'}
             </Text>
           </View>
 
@@ -435,7 +459,7 @@ export function ProfileScreen() {
           behavior="padding"
           style={styles.modalBackdrop}
         >
-          <View style={styles.modalCard}>
+          <View style={[styles.modalCard, dialogCardStyle]}>
             <Text style={styles.modalTitle}>Ubah Tanggal Jadian</Text>
             <Text style={styles.modalSub}>
               Format: YYYY-MM-DD (contoh: 2024-02-14)
@@ -676,7 +700,31 @@ const styles = StyleSheet.create({
   },
   notifBtnRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
     marginTop: spacing.md,
+  },
+  notifSection: {
+    paddingVertical: 6,
+  },
+  notifHeaderRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 4,
+  },
+  statusBadge: {
+    backgroundColor: colors.secondaryLight,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radii.full,
+  },
+  statusBadgeReady: {
+    backgroundColor: colors.successLight,
+  },
+  statusBadgeDenied: {
+    backgroundColor: colors.dangerLight,
   },
 });

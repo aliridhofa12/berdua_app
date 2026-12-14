@@ -1,6 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
 import * as Location from 'expo-location';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -9,6 +16,7 @@ import {
   Linking,
   Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Switch,
   Text,
@@ -56,6 +64,7 @@ import {
   formatSpeedKmh,
 } from '../../utils/geo';
 import { TravelTrip, formatDurationMinutes } from '../../utils/trips';
+import { useResponsiveLayout } from '../../utils/responsive';
 
 const DEFAULT_REGION = {
   latitude: -6.2088,
@@ -97,6 +106,7 @@ export function MapScreen() {
     myLocation,
     partnerLocation,
     openPairingScreen,
+    refreshLocations,
     fastModeUntil,
     setFastMode,
     isGoogleMapsConfigured,
@@ -144,6 +154,9 @@ export function MapScreen() {
     updatedAt: number;
   } | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [bottomSheetHeight, setBottomSheetHeight] = useState(248);
+  const { height, isCompactWidth, isLandscape, isWideScreen, dialogCardStyle } =
+    useResponsiveLayout();
 
   const uid = authUser?.id ?? '';
   const coupleId = couple?.id ?? '';
@@ -191,6 +204,14 @@ export function MapScreen() {
       cancelled = true;
     };
   }, [coupleId, partnerLat, partnerLon, partnerSharingFlag]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!coupleId) return;
+      setNowTick(Date.now());
+      refreshLocations().catch(() => {});
+    }, [coupleId, refreshLocations])
+  );
 
   useEffect(() => {
     isBackgroundTrackingActive().then(setBgTrackingEnabled);
@@ -349,7 +370,10 @@ export function MapScreen() {
         focusCoordinate(current.coords.latitude, current.coords.longitude);
         return;
       }
-      const updated = await refreshCurrentLocationOnce(coupleId, uid);
+      const [updated] = await Promise.all([
+        refreshCurrentLocationOnce(coupleId, uid),
+        refreshLocations(),
+      ]);
       if (updated) {
         focusCoordinate(updated.latitude, updated.longitude);
       }
@@ -828,7 +852,12 @@ export function MapScreen() {
         </View>
 
         {/* Floating Action Buttons */}
-        <View style={styles.fabColumn}>
+        <View
+          style={[
+            styles.fabColumn,
+            { bottom: Math.max(170, bottomSheetHeight + 22) },
+          ]}
+        >
           <TouchableOpacity
             style={styles.fab}
             onPress={() =>
@@ -887,7 +916,38 @@ export function MapScreen() {
         </View>
 
         {/* Bottom Info Sheet */}
-        <View style={styles.bottomSheet}>
+        <View
+          onLayout={(e) => {
+            const nextHeight = Math.round(e.nativeEvent.layout.height);
+            if (Math.abs(nextHeight - bottomSheetHeight) > 2) {
+              setBottomSheetHeight(nextHeight);
+            }
+          }}
+          style={[
+            styles.bottomSheet,
+            {
+              maxHeight: Math.min(
+                Math.round(height * (isLandscape ? 0.56 : 0.45)),
+                350
+              ),
+              padding: isCompactWidth ? spacing.sm : spacing.md,
+              ...(isWideScreen
+                ? {
+                    left: undefined,
+                    right: undefined,
+                    width: 520,
+                    alignSelf: 'center',
+                  }
+                : {}),
+            },
+          ]}
+        >
+          <View style={styles.sheetHandle} />
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+            nestedScrollEnabled
+          >
           {!couple ? (
             <View>
               <Text style={styles.partnerName}>Pratinjau Peta Aktif</Text>
@@ -1105,6 +1165,7 @@ export function MapScreen() {
               )}
             </>
           )}
+          </ScrollView>
         </View>
       </View>
 
@@ -1142,7 +1203,12 @@ export function MapScreen() {
             onRequestClose={() => setFastModeModalOpen(false)}
           >
             <KeyboardAvoidingView behavior="padding" style={styles.modalBackdrop}>
-              <View style={styles.modalCard}>
+              <View style={[styles.modalCard, dialogCardStyle]}>
+                <ScrollView
+                  keyboardShouldPersistTaps="handled"
+                  bounces={false}
+                  showsVerticalScrollIndicator={false}
+                >
                 <View style={styles.modalHeader}>
                   <Text style={styles.modalTitle}>Mode Live Cepat ⚡</Text>
                   <TouchableOpacity
@@ -1271,6 +1337,7 @@ export function MapScreen() {
                     style={styles.modalSecondaryBtn}
                   />
                 )}
+                </ScrollView>
               </View>
             </KeyboardAvoidingView>
           </Modal>
@@ -1438,6 +1505,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     ...cardShadow,
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.border,
+    alignSelf: 'center',
+    marginBottom: 8,
   },
   partnerRow: {
     flexDirection: 'row',

@@ -17,6 +17,7 @@ import {
 } from '../services/savedPlacesService';
 import { colors, radii, spacing } from '../theme/theme';
 import { SavedPlace } from '../types';
+import { useResponsiveLayout } from '../utils/responsive';
 import { PrimaryButton } from './PrimaryButton';
 
 const EMOJI_PRESETS = ['🏠', '🏢', '🎓', '🛏️', '☕', '❤️'];
@@ -52,6 +53,7 @@ export function SavedPlacesModal({
   const [radiusMeters, setRadiusMeters] = useState(150);
   const [source, setSource] = useState<CoordinateSource>('mine');
   const [saving, setSaving] = useState(false);
+  const { modalSheetStyle } = useResponsiveLayout();
 
   const selectedCoord = useMemo(() => {
     if (source === 'mine' && myLocation) return myLocation;
@@ -132,7 +134,8 @@ export function SavedPlacesModal({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView behavior="padding" style={styles.backdrop}>
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, modalSheetStyle]}>
+          <View style={styles.sheetHandle} />
           <View style={styles.headerRow}>
             <View style={styles.headerTextWrap}>
               <Text style={styles.title}>Tempat Tersimpan 📍</Text>
@@ -329,6 +332,14 @@ const styles = StyleSheet.create({
     borderTopRightRadius: radii.lg,
     padding: spacing.lg,
     maxHeight: '85%',
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.border,
+    alignSelf: 'center',
+    marginBottom: 12,
   },
   headerRow: {
     flexDirection: 'row',

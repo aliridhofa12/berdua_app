@@ -148,7 +148,38 @@ export function evaluateLocationUpdate(
     );
 
     if (distFromPending > confirmRadius) {
-      return { action: 'stage_jump', distanceMeters, speedKmh: 0 };
+      const dtPendingSec = Math.max(
+        1,
+        (next.updatedAt - pendingJump.updatedAt) / 1000
+      );
+      const pendingSpeedMs = distFromPending / dtPendingSec;
+      const distPrevToPending = calculateDistanceMeters(
+        prev.latitude,
+        prev.longitude,
+        pendingJump.latitude,
+        pendingJump.longitude
+      );
+
+      // Hitung keselarasan arah gerak A -> B -> C pada proyeksi lokal agar perjalanan
+      // 20-60 detik tanpa data kecepatan sensor tetap lolos, sementara pantulan acak ditahan
+      const cosLat = Math.cos(toRadians(pendingJump.latitude));
+      const v1x = (pendingJump.longitude - prev.longitude) * cosLat;
+      const v1y = pendingJump.latitude - prev.latitude;
+      const v2x = (next.longitude - pendingJump.longitude) * cosLat;
+      const v2y = next.latitude - pendingJump.latitude;
+      const mag1 = Math.hypot(v1x, v1y);
+      const mag2 = Math.hypot(v2x, v2y);
+      const cosine =
+        mag1 > 0 && mag2 > 0 ? (v1x * v2x + v1y * v2y) / (mag1 * mag2) : 0;
+
+      const isConsistentForwardTravel =
+        distanceMeters >= distPrevToPending &&
+        pendingSpeedMs <= 35 &&
+        cosine >= 0.3;
+
+      if (!isConsistentForwardTravel) {
+        return { action: 'stage_jump', distanceMeters, speedKmh: 0 };
+      }
     }
   }
 

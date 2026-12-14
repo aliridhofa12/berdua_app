@@ -12,6 +12,7 @@ import {
 import { MOOD_OPTIONS } from '../data/dailyQuestions';
 import { colors, radii, spacing } from '../theme/theme';
 import { MoodOption } from '../types';
+import { useResponsiveLayout } from '../utils/responsive';
 import { PrimaryButton } from './PrimaryButton';
 
 interface MoodPickerModalProps {
@@ -28,6 +29,8 @@ export function MoodPickerModal({
   const [selected, setSelected] = useState<MoodOption>(MOOD_OPTIONS[0]);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const { gridColumns, modalSheetStyle } = useResponsiveLayout();
+  const moodItemWidth = `${Math.floor(94 / gridColumns)}%` as const;
 
   const handleSave = async () => {
     setSaving(true);
@@ -49,7 +52,8 @@ export function MoodPickerModal({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView behavior="padding" style={styles.backdrop}>
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, modalSheetStyle]}>
+          <View style={styles.sheetHandle} />
           <ScrollView
             keyboardShouldPersistTaps="handled"
             bounces={false}
@@ -67,7 +71,11 @@ export function MoodPickerModal({
                   <TouchableOpacity
                     key={item.id}
                     onPress={() => setSelected(item)}
-                    style={[styles.moodItem, active && styles.moodItemActive]}
+                    style={[
+                      styles.moodItem,
+                      { width: moodItemWidth },
+                      active && styles.moodItemActive,
+                    ]}
                   >
                     <Text style={styles.emoji}>{item.emoji}</Text>
                     <Text
@@ -124,6 +132,14 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: radii.lg,
     borderTopRightRadius: radii.lg,
     padding: spacing.lg,
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.border,
+    alignSelf: 'center',
+    marginBottom: 12,
   },
   title: {
     fontSize: 18,

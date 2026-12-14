@@ -641,6 +641,37 @@ export async function setFastLiveModeEnabled(
   return nextUntil;
 }
 
+export async function fetchCoupleLocations(
+  coupleId: string
+): Promise<Record<string, PartnerLocation> | null> {
+  let { data, error } = await supabase
+    .from('locations')
+    .select('*')
+    .eq('couple_id', coupleId);
+
+  if (error && isAuthOrJwtError(error)) {
+    const refreshed = await ensureFreshSupabaseSession();
+    if (refreshed) {
+      const retryRes = await supabase
+        .from('locations')
+        .select('*')
+        .eq('couple_id', coupleId);
+      data = retryRes.data;
+      error = retryRes.error;
+    }
+  }
+
+  if (error || !data) {
+    return null;
+  }
+
+  const map: Record<string, PartnerLocation> = {};
+  (data as LocationRow[]).forEach((row) => {
+    map[row.uid] = mapLocationRow(row);
+  });
+  return map;
+}
+
 export function subscribeToCoupleLocations(
   coupleId: string,
   onChange: (locations: Record<string, PartnerLocation>) => void
@@ -648,21 +679,9 @@ export function subscribeToCoupleLocations(
   let active = true;
 
   const fetchLatest = async () => {
-    const { data, error } = await supabase
-      .from('locations')
-      .select('*')
-      .eq('couple_id', coupleId);
-
-    if (!active) return;
-    if (error || !data) {
-      onChange({});
-      return;
-    }
-    const map: Record<string, PartnerLocation> = {};
-    (data as LocationRow[]).forEach((row) => {
-      map[row.uid] = mapLocationRow(row);
-    });
-    onChange(map);
+    const latest = await fetchCoupleLocations(coupleId);
+    if (!active || !latest) return;
+    onChange(latest);
   };
 
   fetchLatest();
@@ -681,7 +700,11 @@ export function subscribeToCoupleLocations(
         fetchLatest();
       }
     )
-    .subscribe();
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        fetchLatest();
+      }
+    });
 
   const appStateSub = AppState.addEventListener('change', (state) => {
     if (state === 'active') {
@@ -693,7 +716,7 @@ export function subscribeToCoupleLocations(
     if (AppState.currentState === 'active') {
       fetchLatest();
     }
-  }, 30_000);
+  }, 15_000);
 
   return () => {
     active = false;

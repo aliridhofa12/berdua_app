@@ -24,6 +24,7 @@ import {
 } from '../services/coupleService';
 import {
   ensureBackgroundTrackingRunning,
+  fetchCoupleLocations,
   getFastModeUntil,
   saveBackgroundTrackingContext,
   setFastLiveModeEnabled,
@@ -53,6 +54,7 @@ interface AuthContextValue {
   skipPairing: () => void;
   openPairingScreen: () => void;
   refreshProfile: () => Promise<void>;
+  refreshLocations: () => Promise<void>;
   pushPermissionStatus: PushPermissionStatus;
   pushRegistrationError: string | null;
   retryPushRegistration: () => Promise<boolean>;
@@ -318,6 +320,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [fastModeUntil]);
 
+  const refreshLocations = useCallback(async () => {
+    const cid = userProfile?.coupleId;
+    if (!cid || !isSupabaseConfigured) return;
+    const latest = await fetchCoupleLocations(cid);
+    if (latest) {
+      setLocations(latest);
+    }
+  }, [userProfile?.coupleId]);
+
   const setFastMode = useCallback(
     async (enabled: boolean, durationMinutes?: number) => {
       if (!authUid || !coupleId) return;
@@ -408,6 +419,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       skipPairing,
       openPairingScreen,
       refreshProfile,
+      refreshLocations,
       pushPermissionStatus,
       pushRegistrationError,
       retryPushRegistration: syncPushRegistration,
@@ -431,6 +443,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     skipPairing,
     openPairingScreen,
     refreshProfile,
+    refreshLocations,
     pushPermissionStatus,
     pushRegistrationError,
     syncPushRegistration,

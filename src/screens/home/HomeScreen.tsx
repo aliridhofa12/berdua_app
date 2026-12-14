@@ -50,6 +50,7 @@ import {
   formatDistance,
   formatRelativeTime,
 } from '../../utils/geo';
+import { useResponsiveLayout } from '../../utils/responsive';
 
 export function HomeScreen() {
   const navigation = useNavigation<BottomTabNavigationProp<MainTabParamList>>();
@@ -74,6 +75,14 @@ export function HomeScreen() {
   const [annivModalVisible, setAnnivModalVisible] = useState(false);
   const [annivInput, setAnnivInput] = useState('');
   const [savingAnniv, setSavingAnniv] = useState(false);
+
+  const {
+    insets,
+    isCompactWidth,
+    horizontalPadding,
+    contentContainerStyle,
+    dialogCardStyle,
+  } = useResponsiveLayout();
 
   const coupleId = couple?.id ?? null;
   const uid = authUser?.id ?? '';
@@ -224,8 +233,16 @@ export function HomeScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         <ScrollView
-          contentContainerStyle={styles.scroll}
+          contentContainerStyle={[
+            styles.scroll,
+            contentContainerStyle,
+            {
+              paddingHorizontal: horizontalPadding,
+              paddingBottom: spacing.xl + insets.bottom,
+            },
+          ]}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
         <View style={styles.headerRow}>
           <View style={styles.headerIdentity}>
@@ -252,7 +269,10 @@ export function HomeScreen() {
             </View>
             <View style={styles.headerTextCol}>
               <Text style={styles.brandSmall}>BERDUA</Text>
-              <Text style={styles.headerTitle} numberOfLines={1}>
+              <Text
+                style={[styles.headerTitle, isCompactWidth && { fontSize: 18 }]}
+                numberOfLines={1}
+              >
                 {couple
                   ? `${userProfile?.displayName ?? 'Kamu'} & ${
                       partnerProfile?.displayName ?? 'Pasangan'
@@ -264,10 +284,13 @@ export function HomeScreen() {
           <TouchableOpacity
             onPress={handleSendMissYou}
             disabled={sendingMissYou}
+            activeOpacity={0.82}
             style={styles.missBtn}
           >
             <Ionicons name="heart" size={16} color={colors.white} />
-            <Text style={styles.missBtnText}>Kirim Kangen</Text>
+            <Text style={styles.missBtnText}>
+              {isCompactWidth ? 'Kangen' : 'Kirim Kangen'}
+            </Text>
           </TouchableOpacity>
         </View>
 
@@ -282,9 +305,13 @@ export function HomeScreen() {
         <Card style={styles.heroCard}>
           {couple?.anniversaryDate ? (
             <View style={styles.heroContent}>
-              <View>
+              <View style={styles.heroTextCol}>
                 <Text style={styles.heroLabel}>HARI KEBERSAMAAN</Text>
-                <Text style={styles.heroDays}>Hari ke-{daysTogether}</Text>
+                <Text
+                  style={[styles.heroDays, isCompactWidth && { fontSize: 24 }]}
+                >
+                  Hari ke-{daysTogether}
+                </Text>
                 <Text style={styles.heroSub}>
                   Sejak {formatIndonesianDate(couple.anniversaryDate)}
                   {daysToNextAnniv !== null
@@ -542,7 +569,7 @@ export function HomeScreen() {
           behavior="padding"
           style={styles.modalBackdrop}
         >
-          <View style={styles.modalCard}>
+          <View style={[styles.modalCard, dialogCardStyle]}>
             <Text style={styles.modalTitle}>Tanggal Jadian</Text>
             <Text style={styles.modalSub}>
               Gunakan format YYYY-MM-DD (misal: 2024-02-14)
@@ -645,6 +672,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'flex-start',
   },
+  heroTextCol: {
+    flex: 1,
+    marginRight: spacing.sm,
+  },
   heroLabel: {
     fontSize: 11,
     fontWeight: '800',
@@ -698,11 +729,13 @@ const styles = StyleSheet.create({
   },
   statusGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
     marginBottom: 8,
   },
   statusPill: {
     flex: 1,
+    minWidth: 135,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,

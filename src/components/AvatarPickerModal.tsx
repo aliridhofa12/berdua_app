@@ -21,6 +21,7 @@ import {
   uploadAvatarImage,
 } from '../services/authService';
 import { colors, radii, spacing } from '../theme/theme';
+import { useResponsiveLayout } from '../utils/responsive';
 import { Avatar } from './Avatar';
 import { PrimaryButton } from './PrimaryButton';
 
@@ -43,6 +44,8 @@ export function AvatarPickerModal({
 }: AvatarPickerModalProps) {
   const [saving, setSaving] = useState(false);
   const currentPreset = parsePresetAvatar(currentAvatarUrl);
+  const { gridColumns, modalSheetStyle } = useResponsiveLayout();
+  const presetCardWidth = `${Math.floor(94 / gridColumns)}%` as const;
 
   const handlePickPhoto = async (fromCamera: boolean) => {
     if (!uid || saving) return;
@@ -127,11 +130,13 @@ export function AvatarPickerModal({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="slide"
       onRequestClose={onClose}
     >
       <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, modalSheetStyle]}>
+          <View style={styles.sheetHandle} />
           <View style={styles.headerRow}>
             <Text style={styles.title}>Pilih Avatar Profil</Text>
             <TouchableOpacity onPress={onClose} disabled={saving}>
@@ -191,6 +196,7 @@ export function AvatarPickerModal({
                     onPress={() => handleSelectPreset(item.id)}
                     style={[
                       styles.presetCard,
+                      { width: presetCardWidth },
                       active && styles.presetCardActive,
                     ]}
                   >
@@ -258,6 +264,14 @@ const styles = StyleSheet.create({
     borderTopRightRadius: radii.lg,
     padding: spacing.lg,
     maxHeight: '85%',
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.border,
+    alignSelf: 'center',
+    marginBottom: 12,
   },
   headerRow: {
     flexDirection: 'row',

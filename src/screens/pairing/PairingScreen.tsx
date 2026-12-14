@@ -4,7 +4,6 @@ import React, { useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   Share,
   StyleSheet,
@@ -20,9 +19,11 @@ import { useAuth } from '../../context/AuthContext';
 import { logoutUser } from '../../services/authService';
 import { pairWithInviteCode } from '../../services/coupleService';
 import { colors, radii, spacing } from '../../theme/theme';
+import { useResponsiveLayout } from '../../utils/responsive';
 
 export function PairingScreen() {
   const { authUser, userProfile, skipPairing, refreshProfile } = useAuth();
+  const { authContainerStyle, horizontalPadding } = useResponsiveLayout();
   const [partnerCode, setPartnerCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,13 +65,15 @@ export function PairingScreen() {
 
   return (
     <SafeAreaView style={styles.safe}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.flex}
-      >
+      <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         <ScrollView
-          contentContainerStyle={styles.scroll}
+          contentContainerStyle={[
+            styles.scroll,
+            authContainerStyle,
+            { paddingHorizontal: horizontalPadding },
+          ]}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
           <View style={styles.topBar}>
             <Text style={styles.greeting}>

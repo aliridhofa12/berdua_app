@@ -3,7 +3,6 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,11 +18,13 @@ import { useAuth } from '../../context/AuthContext';
 import { mapAuthError, registerWithEmail } from '../../services/authService';
 import { colors, radii, spacing } from '../../theme/theme';
 import { AuthStackParamList } from '../../types';
+import { useResponsiveLayout } from '../../utils/responsive';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Register'>;
 
 export function RegisterScreen({ navigation }: Props) {
   const { isSupabaseConfigured } = useAuth();
+  const { authContainerStyle, horizontalPadding } = useResponsiveLayout();
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -57,13 +58,15 @@ export function RegisterScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView style={styles.safe}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.flex}
-      >
+      <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         <ScrollView
-          contentContainerStyle={styles.scroll}
+          contentContainerStyle={[
+            styles.scroll,
+            authContainerStyle,
+            { paddingHorizontal: horizontalPadding },
+          ]}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
           <View style={styles.header}>
             <View style={styles.logoBadge}>

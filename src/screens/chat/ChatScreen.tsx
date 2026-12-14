@@ -30,14 +30,19 @@ import {
 import { colors, radii, spacing } from '../../theme/theme';
 import { ChatMessage } from '../../types';
 import { formatClockTime } from '../../utils/date';
+import { useResponsiveLayout } from '../../utils/responsive';
 
 export function ChatScreen() {
   const { authUser, userProfile, partnerProfile, couple } = useAuth();
+  const { width, insets, horizontalPadding, isWideScreen } =
+    useResponsiveLayout();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+
+  const chatImageSize = Math.min(240, Math.round(width * 0.54));
 
   const coupleId = couple?.id ?? '';
   const uid = authUser?.id ?? '';
@@ -155,7 +160,10 @@ export function ChatScreen() {
             >
               <Image
                 source={{ uri: item.imageUrl }}
-                style={styles.chatImage}
+                style={[
+                  styles.chatImage,
+                  { width: chatImageSize, height: chatImageSize },
+                ]}
                 resizeMode="cover"
               />
             </TouchableOpacity>
@@ -245,7 +253,15 @@ export function ChatScreen() {
               renderItem={renderMessage}
               inverted
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.listContent}
+              contentContainerStyle={[
+                styles.listContent,
+                {
+                  paddingHorizontal: horizontalPadding,
+                  maxWidth: 720,
+                  width: '100%',
+                  alignSelf: 'center',
+                },
+              ]}
             />
           )}
 
@@ -256,7 +272,24 @@ export function ChatScreen() {
             </View>
           )}
 
-          <View style={styles.composer}>
+          <View
+            style={[
+              styles.composer,
+              {
+                paddingBottom: Math.max(8, insets.bottom),
+                ...(isWideScreen
+                  ? {
+                      maxWidth: 720,
+                      width: '100%',
+                      alignSelf: 'center',
+                      borderLeftWidth: 1,
+                      borderRightWidth: 1,
+                      borderColor: colors.border,
+                    }
+                  : {}),
+              },
+            ]}
+          >
             <TouchableOpacity
               onPress={() => handlePickImage(false)}
               disabled={uploadingPhoto}
@@ -299,12 +332,16 @@ export function ChatScreen() {
       <Modal
         visible={Boolean(previewImageUrl)}
         transparent
+        statusBarTranslucent
         animationType="fade"
         onRequestClose={() => setPreviewImageUrl(null)}
       >
         <View style={styles.previewBackdrop}>
           <TouchableOpacity
-            style={styles.closePreviewBtn}
+            style={[
+              styles.closePreviewBtn,
+              { top: Math.max(32, insets.top + 8) },
+            ]}
             onPress={() => setPreviewImageUrl(null)}
           >
             <Ionicons name="close" size={28} color={colors.white} />

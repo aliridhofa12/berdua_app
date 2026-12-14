@@ -58,7 +58,9 @@ export function PrimaryButton({
           size="small"
         />
       ) : (
-        <Text style={[styles.label, textStyle]}>{title}</Text>
+        <Text style={[styles.label, textStyle]} numberOfLines={2}>
+          {title}
+        </Text>
       )}
     </TouchableOpacity>
   );
@@ -66,9 +68,10 @@ export function PrimaryButton({
 
 const styles = StyleSheet.create({
   base: {
+    minHeight: 46,
     borderRadius: radii.sm,
-    paddingVertical: 13,
-    paddingHorizontal: spacing.lg,
+    paddingVertical: 12,
+    paddingHorizontal: spacing.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -92,6 +95,7 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 15,
     fontWeight: '700',
+    textAlign: 'center',
   },
   solidText: {
     color: colors.white,

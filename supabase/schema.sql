@@ -544,6 +544,7 @@ grant execute on function public.mark_messages_read(uuid) to authenticated;
 -- ============================================================================
 alter table public.profiles replica identity full;
 alter table public.couples replica identity full;
+alter table public.locations replica identity full;
 alter table public.notes replica identity full;
 alter table public.bucket_items replica identity full;
 alter table public.events replica identity full;
